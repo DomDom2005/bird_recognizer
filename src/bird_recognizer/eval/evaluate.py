@@ -12,7 +12,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,7 @@ import torch
 import yaml
 from torch import nn
 
-from ..config import Config
+from ..config import Config, Species, current_species_name
 from ..data.audio import load_audio
 from ..data.dataset import WindowDataset, build_window_index
 from ..data.spectrogram import mel_spectrogram
@@ -70,6 +70,14 @@ class RunBundle:
     data_dir: Path
     model_name: str
     options: dict[str, Any]
+    #: ``multiclass`` (one species per recording) or ``multilabel`` (several at once).
+    task: str = "multiclass"
+    #: Decision threshold per class, in class order; only for ``multilabel`` runs.
+    thresholds: tuple[float, ...] = ()
+
+    @property
+    def activation(self) -> str:
+        return "sigmoid" if self.task == "multilabel" else "softmax"
 
 
 def resolve_run_dir(runs_dir: Path, run: str | Path) -> Path:
@@ -81,6 +89,28 @@ def resolve_run_dir(runs_dir: Path, run: str | Path) -> Path:
     if fallback.is_dir():
         return fallback
     raise DataError(f"brak katalogu runu '{run}' w {runs_dir}")
+
+
+def _snapshot_species(base: Config, snapshot: dict[str, Any]) -> tuple[Species, ...]:
+    """Species the run was trained on; its class indices follow this list, not ``configs/``."""
+    items = snapshot.get("species")
+    if not items:
+        return base.species
+    return tuple(
+        Species(
+            pl=current_species_name(str(item["pl"]), str(item["latin"])),
+            latin=str(item["latin"]),
+            pair=item.get("pair"),
+        )
+        for item in items
+    )
+
+
+def _run_thresholds(config: Config, metrics: dict[str, Any]) -> tuple[float, ...]:
+    """Calibrated thresholds of a multi-label run, keyed by Latin name in ``metrics.json``."""
+    stored = metrics.get("thresholds") or {}
+    default = config.multilabel.default_threshold
+    return tuple(float(stored.get(species.latin, default)) for species in config.species)
 
 
 def _apply_snapshot(
@@ -115,9 +145,17 @@ def _apply_snapshot(
         for key in ("abs_floor", "rel_floor", "percentile")
         if key in gating_snapshot
     }
+    multilabel_snapshot = snapshot.get("multilabel") or {}
+    multilabel_fields = {
+        item.name: multilabel_snapshot[item.name]
+        for item in fields(base.multilabel)
+        if item.name in multilabel_snapshot
+    }
     preset = (snapshot.get("augment") or {}).get("preset", base.augment.preset)
     return replace(
         base,
+        species=_snapshot_species(base, snapshot),
+        multilabel=replace(base.multilabel, **multilabel_fields),
         seed=int(snapshot.get("seed", base.seed)),
         gating=replace(base.gating, **gating_fields),
         augment=replace(base.augment, preset=preset),
@@ -161,6 +199,7 @@ def load_run(
     if not checkpoint.is_file():
         raise ModelError(f"{directory}: brak best.pt — run nie ma zapisanego modelu")
     options = dict(metrics.get("options") or {})
+    task = str(metrics.get("task") or "multiclass")
     model = build_model(model_name, len(run_config.species), **options).to(device)
     state = torch.load(checkpoint, map_location=device)
     model.load_state_dict(state)
@@ -174,7 +213,17 @@ def load_run(
         data_dir=data_dir,
         model_name=model_name,
         options=options,
+        task=task,
+        thresholds=_run_thresholds(run_config, metrics) if task == "multilabel" else (),
     )
+
+
+def _require_multiclass(bundle: RunBundle) -> None:
+    if bundle.task != "multiclass":
+        raise ModelError(
+            f"{bundle.run_id}: run wielogatunkowy — użyj `eval --split val|test`; "
+            "aggregate, error-analysis i zbiór własny zakładają jeden gatunek na nagranie"
+        )
 
 
 def species_names(config: Config) -> dict[int, str]:
@@ -187,6 +236,7 @@ def _labels(config: Config) -> list[int]:
 
 def split_recording_scores(bundle: RunBundle, split: str) -> RecordingScores:
     """Predict every window of a split and aggregate to recording level."""
+    _require_multiclass(bundle)
     refs = build_window_index(bundle.config, bundle.data_dir, split=split)
     if not refs:
         raise DataError(
@@ -217,7 +267,9 @@ def model_probs(
     device: torch.device,
     *,
     batch_size: int = 32,
+    activation: str = "softmax",
 ) -> np.ndarray:
+    """Window probabilities; ``sigmoid`` scores every species independently."""
     chunks: list[np.ndarray] = []
     with torch.no_grad():
         for start in range(0, windows.shape[0], batch_size):
@@ -226,12 +278,18 @@ def model_probs(
                 lengths[start : start + batch_size], dtype=torch.long, device=device
             )
             logits = forward_logits(model, batch, batch_lengths)
-            chunks.append(torch.softmax(logits, dim=1).cpu().numpy())
+            probs = (
+                torch.sigmoid(logits)
+                if activation == "sigmoid"
+                else torch.softmax(logits, dim=1)
+            )
+            chunks.append(probs.cpu().numpy())
     return np.concatenate(chunks)
 
 
 def own_recording_scores(bundle: RunBundle, own_dir: Path | None = None) -> RecordingScores | None:
     """Cut and score ``data/own/<gatunek>/*`` files; ``None`` when no own data exists."""
+    _require_multiclass(bundle)
     base = own_dir or Path(bundle.config.paths.data_dir) / OWN_DIRNAME
     if not base.is_dir():
         return None

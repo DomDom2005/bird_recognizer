@@ -1,0 +1,73 @@
+# PROPOZYCJA do zatwierdzenia przez właściciela: 12 gatunków z D1 + 12 nowych.
+# Użycie: bird_recognizer --species-config configs/species-extended.yaml --data-dir data/extended …
+#
+# Pierwsze 12 pozycji to dokładnie `species.yaml`, w tej samej kolejności.
+# Nowe można swobodnie dodawać, usuwać i zamieniać PRZED treningiem; po zmianie
+# trzeba ponowić `data catalog`, `data download`, `data split --force`, `prep cache`
+# i `prep mix`. Zapisane modele pamiętają własną listę, więc zmiana ich nie psuje.
+#
+# Liczby nagrań nowych gatunków NIE były jeszcze sprawdzone. Przed pobraniem uruchom:
+#   python scripts/probe_api.py --live --species-config configs/species-extended.yaml
+# i zamień gatunek, który ma mniej niż 50 nagrań (próg ze SPEC §4.3 pkt 5).
+species:
+  - pl: wróbel
+    latin: Passer domesticus
+    pair: wrobel-mazurek
+  - pl: mazurek
+    latin: Passer montanus
+    pair: wrobel-mazurek
+  - pl: bogatka
+    latin: Parus major
+    pair: bogatka-modra
+  - pl: modra
+    latin: Cyanistes caeruleus
+    pair: bogatka-modra
+  - pl: kos
+    latin: Turdus merula
+    pair: kos-spiewak
+  - pl: śpiewak
+    latin: Turdus philomelos
+    pair: kos-spiewak
+  - pl: pierwiosnek
+    latin: Phylloscopus collybita
+    pair: pierwiosnek-piecuszek
+  - pl: piecuszek
+    latin: Phylloscopus trochilus
+    pair: pierwiosnek-piecuszek
+  - pl: rudzik
+    latin: Erithacus rubecula
+  - pl: zięba
+    latin: Fringilla coelebs
+  - pl: szczygieł
+    latin: Carduelis carduelis
+  - pl: dzwoniec
+    latin: Chloris chloris
+  # --- nowe ---
+  - pl: kapturka
+    latin: Sylvia atricapilla
+    pair: kapturka-gajowka
+  - pl: gajówka
+    latin: Sylvia borin
+    pair: kapturka-gajowka
+  - pl: grzywacz
+    latin: Columba palumbus
+    pair: grzywacz-sierpowka
+  - pl: sierpówka
+    latin: Streptopelia decaocto
+    pair: grzywacz-sierpowka
+  - pl: kwiczoł
+    latin: Turdus pilaris
+  - pl: szpak
+    latin: Sturnus vulgaris
+  - pl: kopciuszek
+    latin: Phoenicurus ochruros
+  - pl: strzyżyk
+    latin: Troglodytes troglodytes
+  - pl: kowalik
+    latin: Sitta europaea
+  - pl: trznadel
+    latin: Emberiza citrinella
+  - pl: sroka
+    latin: Pica pica
+  - pl: dzięcioł duży
+    latin: Dendrocopos major

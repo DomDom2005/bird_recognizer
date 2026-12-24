@@ -166,6 +166,16 @@ gdzie `pip` instaluje skrypty do katalogu spoza PATH), użyj równoważnej formy
 Kolejny krok (etap 9 — opcjonalne rozszerzenia, m.in. aplikacja A+B) opisuje
 `project info/SPEC.md` §15.14 i `project info/APP_SPEC.md`.
 
+Więcej gatunków i kilka ptaków naraz (kod gotowy, modelu z prawdziwych danych jeszcze nie ma):
+
+```bash
+bird_recognizer prep mix                # mieszanki 2–3 gatunków, osobno w każdym podziale
+bird_recognizer train multilabel        # albo --backbone crnn
+```
+
+Proponowana lista 24 gatunków, pełna instrukcja i opis metryk:
+[`docs/wiele-gatunkow.md`](docs/wiele-gatunkow.md).
+
 ## 5. Tryb bez internetu
 
 - `python scripts/probe_api.py --dry-run` — waliduje config i wypisuje zapytania, zero requestów.
