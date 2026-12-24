@@ -20,10 +20,10 @@ species:
     pair: bogatka-modra
   - pl: kos
     latin: Turdus merula
-    pair: kos-kwiczol
-  - pl: kwiczoł
+    pair: kos-spiewak
+  - pl: śpiewak
     latin: Turdus philomelos
-    pair: kos-kwiczol
+    pair: kos-spiewak
   - pl: pierwiosnek
     latin: Phylloscopus collybita
     pair: pierwiosnek-piecuszek

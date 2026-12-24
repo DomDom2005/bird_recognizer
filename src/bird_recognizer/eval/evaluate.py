@@ -86,7 +86,7 @@ def resolve_run_dir(runs_dir: Path, run: str | Path) -> Path:
 def _apply_snapshot(
     base: Config, snapshot: dict[str, Any], data_dir: Path
 ) -> Config:
-    """Rebuild the run geometry from its config snapshot (no re-validation needed)."""
+    """Rebuild run geometry, gating, seed and augmentation from its config snapshot."""
     audio_snapshot = snapshot.get("audio") or {}
     audio_fields = {
         key: audio_snapshot[key]
@@ -109,8 +109,18 @@ def _apply_snapshot(
         )
         if key in spectrogram_snapshot
     }
+    gating_snapshot = snapshot.get("gating") or {}
+    gating_fields = {
+        key: gating_snapshot[key]
+        for key in ("abs_floor", "rel_floor", "percentile")
+        if key in gating_snapshot
+    }
+    preset = (snapshot.get("augment") or {}).get("preset", base.augment.preset)
     return replace(
         base,
+        seed=int(snapshot.get("seed", base.seed)),
+        gating=replace(base.gating, **gating_fields),
+        augment=replace(base.augment, preset=preset),
         audio=replace(base.audio, **audio_fields),
         spectrogram=replace(base.spectrogram, **spectrogram_fields),
         paths=replace(base.paths, data_dir=Path(data_dir)),
@@ -327,7 +337,7 @@ def evaluate_split(bundle: RunBundle, split: str) -> dict[str, Any]:
         if scores is None:
             raise DataError(
                 f"brak nagrań własnych w {Path(bundle.config.paths.data_dir) / OWN_DIRNAME}"
-                "/<gatunek>/ (*.wav, *.mp3, *.flac, *.ogg). To zadanie człowieka (SPEC §16)."
+                "/<gatunek>/ (*.wav, *.mp3, *.flac, *.ogg, *.m4a). To zadanie człowieka (SPEC §16)."
             )
     else:
         scores = split_recording_scores(bundle, split)

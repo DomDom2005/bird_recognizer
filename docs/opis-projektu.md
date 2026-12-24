@@ -54,7 +54,7 @@ augmentacja przy budżecie 15 epok wyszła gorzej niż podstawowa. Wszystko jest
 |---|---|
 | Źródło | xeno-canto API v3, `https://xeno-canto.org/api/3/recordings` |
 | Filtr | tagi `sp:"<gatunek>"`, `cnt:poland`, `q:">C"` (jakość A/B); tag `status` wyłączony, bo API zwraca na niego HTTP 400 |
-| Gatunki | 12, w tym 4 pary mylące: wróbel/mazurek, bogatka/modra, kos/kwiczoł, pierwiosnek/piecuszek |
+| Gatunki | 12, w tym 4 pary mylące: wróbel/mazurek, bogatka/modra, kos/śpiewak, pierwiosnek/piecuszek |
 | Katalog | 2917 nagrań (`data/catalog.jsonl`), 0 zredagowanych |
 | Audio | 2917 plików, 8,2 GB, 3 756 min (~62,6 h) |
 | Cache | 2897 nagrań, 131 900 okien, 6,06 GB; 12,7% okien odrzuconych przez bramkę ciszy |
@@ -118,7 +118,7 @@ na fabrykę; CLI nie zna konkretnych klas. Trening i ewaluacja obsługują zmien
 | Batch | 32 |
 | Epoki | max 50 (transfer 20); w macierzy ablacji wspólny budżet **15 epok** |
 | Early stopping | patience 8 po val macro-F1, `min_delta=1e-3` |
-| Stabilizacja | gradient clipping 5,0, scheduler cosine, warmup 1 epoka |
+| Stabilizacja | gradient clipping 5,0, scheduler cosine |
 | Klasy | ważenie `balanced` (odwrotność liczności), `label_smoothing=0` |
 | Augmentacje | `basic`: przesunięcie ±1 s + szum SNR 5–20 dB; `full`: + mixup α=0,4 + SpecAugment (2 maski częstotliwości ≤16 pasm, 2 maski czasu ≤20 ramek); **gain pominięty** (normalizacja per okno znosi stałą zmianę poziomu) |
 | Walidacja/test | zawsze czyste (bez augmentacji) |
@@ -250,7 +250,7 @@ dokumentację i demo. Wyjątek: **dwa wbudowane checkpointy demo** (`artifacts/d
 
 ## 11. Jakość inżynierska
 
-- **Testy:** 259 testów `pytest`, offline (blokada gniazd, generowane WAV-y), pokrycie ~91%
+- **Testy:** 269 testów `pytest`, offline (blokada gniazd, generowane WAV-y), pokrycie ~91%
   (m.in. `eval/` 96%, `train/` 93–100%, `models/` 83–100%).
 - **Jakość kodu:** `ruff check` bez błędów, `from __future__ import annotations`, typy.
 - **Błędy i kody wyjścia** (`0` ok, `1` użytkownik, `2` API/klucz, `3` dane/audio, `4` model).

@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from ..config import Config
+from ..config import Config, current_species_name
 from ..errors import DataError
 from ..xc.catalog import catalog_path, load_catalog
 from .audio import load_audio
@@ -124,7 +124,13 @@ def _read_meta(path: Path) -> dict[str, Any] | None:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise DataError(f"{path}: niepoprawny JSON: {exc}") from exc
-    return payload if isinstance(payload, dict) else None
+    if not isinstance(payload, dict):
+        return None
+    if "species_pl" in payload:
+        payload["species_pl"] = current_species_name(
+            str(payload["species_pl"]), str(payload.get("species_latin", ""))
+        )
+    return payload
 
 
 def _cache_is_current(meta: Mapping[str, Any], fingerprint: str, sha256_audio: str) -> bool:
@@ -354,7 +360,7 @@ def load_recording(cache_dir: Path, labels: Mapping[str, int]) -> CachedRecordin
         )
     frames = mel.shape[-1]
     valid = [int(value) for value in meta.get("valid_frames", [])]
-    mask = np.zeros(mel.shape[:2], dtype=bool)
+    mask = np.zeros((mel.shape[0], frames), dtype=bool)
     if valid:
         for row in range(min(mel.shape[0], len(valid))):
             mask[row, : min(valid[row], frames)] = True

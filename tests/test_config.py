@@ -49,7 +49,7 @@ def test_species_match_decision_d1(config: Any) -> None:
     assert pairs == {
         "wrobel-mazurek",
         "bogatka-modra",
-        "kos-kwiczol",
+        "kos-spiewak",
         "pierwiosnek-piecuszek",
     }
     paired = [s for s in config.species if s.pair]

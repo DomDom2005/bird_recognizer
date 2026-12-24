@@ -11,7 +11,11 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from bird_recognizer.config import load_config
+from bird_recognizer.config import (
+    current_species_name,
+    former_species_names,
+    load_config,
+)
 from bird_recognizer.data.dataset import list_cache
 from bird_recognizer.data.splits import load_splits, splits_path
 
@@ -40,7 +44,11 @@ def read_catalog() -> list[dict]:
     entries = []
     with (DATA / "catalog.jsonl").open(encoding="utf-8") as handle:
         for line in handle:
-            entries.append(json.loads(line))
+            entry = json.loads(line)
+            entry["species_pl"] = current_species_name(
+                entry.get("species_pl", ""), entry.get("species_latin", "")
+            )
+            entries.append(entry)
     return entries
 
 
@@ -48,8 +56,17 @@ def read_cache() -> dict[str, dict]:
     metas = {}
     for cache_dir in list_cache(DATA):
         meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
+        meta["species_pl"] = current_species_name(
+            meta.get("species_pl", ""), meta.get("species_latin", "")
+        )
         metas[str(meta["id"])] = meta
     return metas
+
+
+def lookup(table: dict, species: str, default):
+    """Find a species in run outputs, also under names used by older runs."""
+    names = (species, *former_species_names(species))
+    return next((table[name] for name in names if name in table), default)
 
 
 def read_per_class(run_id: str) -> dict[str, dict]:
@@ -143,11 +160,16 @@ def main() -> None:
 
     result_rows = []
     for item in species_order:
-        scores = [per_run[run_id][item]["f1"] for run_id in run_ids if item in per_run[run_id]]
-        best_entry = best.get(item, {})
+        entries = [lookup(per_run[run_id], item, None) for run_id in run_ids]
+        scores = [entry["f1"] for entry in entries if entry is not None]
+        best_entry = lookup(best, item, {})
         top_confusion = ""
-        if item in confusions and confusions[item]:
-            target, confused_count = confusions[item].most_common(1)[0]
+        mistakes = lookup(confusions, item, None)
+        if mistakes:
+            target, confused_count = mistakes.most_common(1)[0]
+            target = next(
+                (name for name in species_order if target in former_species_names(name)), target
+            )
             top_confusion = f"{target} ({confused_count})"
         result_rows.append(
             {

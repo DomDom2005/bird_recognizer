@@ -118,7 +118,10 @@ def test_load_recording_gives_label_and_mask(config, tmp_dir: Path) -> None:
     recording = load_recording(recording_cache_dir(data_dir, "XC100"), labels)
     assert recording.label == labels["kos"]
     assert recording.mel.dtype == np.float32
-    assert recording.mask.shape == recording.mel.shape[:2]
+    windows, _n_mels, frames = recording.mel.shape
+    assert recording.mask.shape == (windows, frames)
+    expected = [min(value, frames) for value in recording.meta["valid_frames"]]
+    assert recording.mask.sum(axis=1).tolist() == expected
     assert recording.mask.dtype == bool
     assert recording.mask.any()
 
@@ -203,3 +206,18 @@ def test_gating_rejects_silent_windows(config, tmp_dir: Path) -> None:
     assert report.windows_total > report.windows_kept
     assert report.rejected_ratio > 0.0
     assert report.per_species["kos"]["windows"] == report.windows_total
+
+
+def test_cache_with_former_species_name_keeps_its_recordings(config, tmp_dir: Path) -> None:
+    """Caches built before the kwiczoł -> śpiewak correction must not lose the class."""
+    data_dir = _data_dir(tmp_dir)
+    build_cache(config, data_dir)
+    for cache_dir in list_cache(data_dir):
+        meta_file = cache_dir / META_FILENAME
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        meta.update(species_pl="kwiczoł", species_latin="Turdus philomelos")
+        meta_file.write_text(json.dumps(meta), encoding="utf-8")
+    refs = build_window_index(config, data_dir)
+    assert refs
+    assert {ref.species_pl for ref in refs} == {"śpiewak"}
+    assert {ref.label for ref in refs} == {config.species_labels()["śpiewak"]}

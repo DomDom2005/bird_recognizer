@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import torch
+import yaml
+
 from bird_recognizer.cli import main
+from bird_recognizer.eval.evaluate import load_run
+from bird_recognizer.eval.report import render_report
 from support import make_catalog_with_audio, write_wav
 
 
@@ -106,7 +111,7 @@ def test_report_includes_pairs_and_own_sections(tmp_dir: Path) -> None:
     out = tmp_dir / "docs" / "experiments.md"
     assert main(_argv(tmp_dir, "report", "--runs", run_id, "--out", str(out))) == 0
     text = out.read_text(encoding="utf-8")
-    assert "kos-kwiczol" in text, "sekcja par mylących ma F1 per gatunek z eval_test"
+    assert "kos-spiewak" in text, "sekcja par mylących ma F1 per gatunek z eval_test"
     assert "own_delta" in text
 
 
@@ -155,3 +160,32 @@ def test_report_marks_missing_eval_sections(tmp_dir: Path) -> None:
     assert "per_class.csv" in text, "brak eval_test musi być jawnie zaznaczony"
     assert "brak nagrań własnych" in text
     assert "eval_own" in text
+
+
+def test_load_run_restores_seed_gating_and_augmentation(config, tmp_dir: Path) -> None:
+    run_id = _seed_run(tmp_dir)
+    config_file = tmp_dir / "runs" / run_id / "config.yaml"
+    snapshot = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    snapshot["seed"] = 7
+    snapshot["augment"]["preset"] = "full"
+    snapshot["gating"].update(abs_floor=0.02, rel_floor=0.3, percentile=80.0)
+    config_file.write_text(yaml.safe_dump(snapshot, allow_unicode=True), encoding="utf-8")
+    bundle = load_run(config, run_id, device=torch.device("cpu"), runs_dir=tmp_dir / "runs")
+    assert bundle.config.seed == 7
+    assert bundle.config.augment.preset == "full"
+    gating = bundle.config.gating
+    assert (gating.abs_floor, gating.rel_floor, gating.percentile) == (0.02, 0.3, 80.0)
+
+
+def test_report_reads_former_species_name_from_older_runs(tmp_dir: Path) -> None:
+    out_dir = tmp_dir / "runs" / "stary" / "eval_test"
+    out_dir.mkdir(parents=True)
+    (out_dir / "per_class.csv").write_text(
+        "species,f1\nkos,0.5\nkwiczoł,0.75\n", encoding="utf-8"
+    )
+    text = render_report(
+        [{"run_id": "stary"}],
+        runs_dir=tmp_dir / "runs",
+        species_pairs={"kos-spiewak": ("kos", "śpiewak")},
+    )
+    assert "| kos-spiewak | śpiewak | 0.750 |" in text

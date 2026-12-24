@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ..config import Config, Species
+from ..config import Config, Species, current_species_name
 from ..errors import ConfigError, DataError
 from .client import XCClient, build_query
 
@@ -59,6 +59,10 @@ def load_catalog(path: Path) -> list[dict[str, Any]]:
                 raise DataError(f"{path}:{number}: niepoprawny JSON: {exc}") from exc
             if not isinstance(entry, dict) or "id" not in entry:
                 raise DataError(f"{path}:{number}: brak pola 'id'")
+            if "species_pl" in entry:
+                entry["species_pl"] = current_species_name(
+                    str(entry["species_pl"]), str(entry.get("species_latin", ""))
+                )
             entries.append(entry)
     return entries
 

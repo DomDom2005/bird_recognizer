@@ -6,6 +6,9 @@ recordings, no network (FR-15).
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+
 import numpy as np
 import pytest
 
@@ -64,4 +67,35 @@ def test_corrupt_file_raises_data_error(config, tmp_dir) -> None:
     path = tmp_dir / "bad.mp3"
     path.write_bytes(b"to nie jest audio")
     with pytest.raises(DataError, match="audio"):
+        load_audio(path, config.audio)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg nie jest zainstalowany")
+def test_m4a_is_decoded_with_ffmpeg(config, tmp_dir) -> None:
+    source = write_wav(tmp_dir / "telefon.wav", seconds=2.0, freq=1000.0)
+    target = tmp_dir / "telefon.m4a"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(source), "-c:a", "aac", str(target)],
+        check=True,
+    )
+    signal = load_audio(target, config.audio)
+    assert signal.dtype == np.float32
+    assert abs(signal.size / config.audio.sample_rate - 2.0) < 0.1
+    peak_hz = np.argmax(np.abs(np.fft.rfft(signal))) * config.audio.sample_rate / signal.size
+    assert abs(peak_hz - 1000.0) < 5.0
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg nie jest zainstalowany")
+def test_corrupt_m4a_raises_data_error(config, tmp_dir) -> None:
+    path = tmp_dir / "zly.m4a"
+    path.write_bytes(b"to nie jest audio")
+    with pytest.raises(DataError, match="zly.m4a"):
+        load_audio(path, config.audio)
+
+
+def test_m4a_without_ffmpeg_explains_what_to_install(config, tmp_dir, monkeypatch) -> None:
+    monkeypatch.setattr("bird_recognizer.data.audio.shutil.which", lambda _name: None)
+    path = tmp_dir / "telefon.m4a"
+    path.write_bytes(b"dowolna tresc")
+    with pytest.raises(DataError, match="ffmpeg"):
         load_audio(path, config.audio)

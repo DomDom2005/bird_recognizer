@@ -54,7 +54,7 @@ Diagram Mermaid i opis katalogów: [`docs/data-flow.md`](docs/data-flow.md).
 
 ## 4. Instrukcja uruchomienia
 
-Wymagania: Python 3.11+ (testowane na 3.14.6), pip, ffmpeg (dekodowanie mp3), GPU NVIDIA do
+Wymagania: Python 3.11+ (testowane na 3.14.6), pip, ffmpeg (tylko do plików m4a/aac, np. z telefonu), GPU NVIDIA do
 pełnych runów (testowane na RTX 5070 12 GB, CUDA 13.2; bez GPU wszystko działa na CPU, tylko wolniej).
 
 ```bash
@@ -211,7 +211,7 @@ ruff check .
 pytest --cov=bird_recognizer.eval --cov-report=term-missing   # bramka pokrycia etapu 7
 ```
 
-Stan: **259 testów**; pokrycie całości ~91% (`eval/` 96%, `models/` 83–100%, `train/` 93–100%,
+Stan: **269 testów**; pokrycie całości ~91% (`eval/` 96%, `models/` 83–100%, `train/` 93–100%,
 `ablation.py` 90%, `data/` 88–100%, `xc/` 90–94%). Zakres: konfiguracja, redakcja sekretów,
 blokada sieci, klient API, katalog, pobieranie, podział i wyciek, audio, okna, log-mel, cache,
 modele (CNN, CRNN, transfer), augmentacje (basic i full), pętla treningu, metryki (macro-F1,
@@ -297,7 +297,7 @@ Przykładowe wiersze atrybucji (po jednym na gatunek; pełna lista w `data/catal
 | 1011513 | bogatka | Romuald Mikusek | CC BY-NC-SA 4.0 | https://xeno-canto.org/1011513 |
 | 1016951 | dzwoniec | Romuald Mikusek | CC BY-NC-SA 4.0 | https://xeno-canto.org/1016951 |
 | 1010375 | kos | Grzegorz Michalski | CC BY-NC-SA 4.0 | https://xeno-canto.org/1010375 |
-| 1006668 | kwiczoł | Grzegorz Michalski | CC BY-NC-SA 4.0 | https://xeno-canto.org/1006668 |
+| 1006668 | śpiewak | Grzegorz Michalski | CC BY-NC-SA 4.0 | https://xeno-canto.org/1006668 |
 | 1029103 | mazurek | Romuald Mikusek | CC BY-NC-SA 4.0 | https://xeno-canto.org/1029103 |
 | 101375 | modra | Krzysztof Deoniziak | CC BY-NC-ND 2.5 | https://xeno-canto.org/101375 |
 

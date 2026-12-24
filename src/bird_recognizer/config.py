@@ -32,6 +32,11 @@ _API_HOST = "xeno-canto.org"
 _LATIN_NAME_RE = re.compile(r"^[A-Z][a-z]+ [a-z]+$")
 _QUALITY_RE = re.compile(r"[<>]?[A-E]")
 _STATUSES = ("identified", "unidentified", "questioned", "unconfirmed")
+#: Polish names corrected after data had already been collected, keyed by the stored
+#: (Polish, Latin) pair. Local catalogs and caches keep the old name on disk; without
+#: this mapping the class would silently lose all of its recordings.
+_RENAMED_SPECIES = {("kwiczoł", "Turdus philomelos"): "śpiewak"}
+
 _PROTECTED_SPECIES_KEYS = {"pl", "latin", "pair"}
 
 
@@ -97,7 +102,6 @@ class AugmentConfig:
 
     preset: str = "basic"
     shift_s: float = 1.0
-    gain_db: float = 3.0
     noise_snr_min: float = 5.0
     noise_snr_max: float = 20.0
     mixup_alpha: float = 0.4
@@ -124,7 +128,6 @@ class TrainingConfig:
     class_weight: str = "balanced"
     label_smoothing: float = 0.0
     scheduler: str = "cosine"
-    warmup_epochs: int = 1
     num_workers: int = 0
 
 
@@ -163,6 +166,16 @@ class Config:
     def species_labels(self) -> dict[str, int]:
         """Map polish species name to class index (order of ``species.yaml``)."""
         return {s.pl: i for i, s in enumerate(self.species)}
+
+
+def current_species_name(pl: str, latin: str) -> str:
+    """Current Polish name for a stored ``(pl, latin)`` pair."""
+    return _RENAMED_SPECIES.get((pl, latin), pl)
+
+
+def former_species_names(pl: str) -> tuple[str, ...]:
+    """Names under which ``pl`` may appear in result files of older runs."""
+    return tuple(old for (old, _latin), new in _RENAMED_SPECIES.items() if new == pl)
 
 
 # --------------------------------------------------------------------------- #
@@ -324,8 +337,8 @@ def _validate_gating(gating: GatingConfig) -> None:
 def _validate_augment(augment: AugmentConfig) -> None:
     if augment.preset not in {"none", "basic", "full"}:
         raise ConfigError("augment.preset musi być jednym z: none, basic, full")
-    if augment.shift_s < 0 or augment.gain_db < 0:
-        raise ConfigError("augment.shift_s i augment.gain_db nie mogą być ujemne")
+    if augment.shift_s < 0:
+        raise ConfigError("augment.shift_s nie może być ujemne")
     if not 0 < augment.noise_snr_min <= augment.noise_snr_max:
         raise ConfigError("augment: wymagane 0 < noise_snr_min <= noise_snr_max")
     if not 0 <= augment.mixup_alpha <= 1:
