@@ -36,4 +36,4 @@ flowchart LR
 - Sieć istnieje wyłącznie w `xc/` (etap 2). `prep`, `models`, `train`, `eval`, `demo` nie robią
   żadnych żądań HTTP — dlatego testy są offline, a wyniki odtwarzalne z cache'u.
 - `data/cache` można skasować w każdej chwili; nie jest źródłem prawdy.
-- `splits.json` zmienia się tylko z `--force` i wpisem w dzienniku (SPEC §15.3).
+- `splits.json` zmienia się tylko z `--force` albo `--widen-train` i wpisem w dzienniku (SPEC §15.3).

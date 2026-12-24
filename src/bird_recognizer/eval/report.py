@@ -102,6 +102,26 @@ def render_table(rows: Sequence[dict[str, str]], reference_id: str) -> str:
     return "\n".join(lines)
 
 
+def selection_note(rows: Sequence[dict[str, str]]) -> str:
+    """Name the run chosen by validation; the test score is only its outcome."""
+    scored = [row for row in rows if row.get("val_macro_f1") not in ("", None)]
+    if not scored:
+        return "**Wybór według walidacji:** niemożliwy — brak wyników walidacji."
+    order = sorted(scored, key=lambda row: float(row["val_macro_f1"]), reverse=True)
+    best = order[0]
+    note = (
+        f"**Wybór według walidacji:** `{best['run_id']}` "
+        f"(val {_fmt(best.get('val_macro_f1'))}, test {_fmt(best.get('test_macro_f1'))}). "
+        "Najwyższy wynik testowy w tabeli nie jest kryterium wyboru, bo zawyżałby wynik."
+    )
+    if len({row.get("split_version") or "" for row in rows}) > 1:
+        note += (
+            " **Uwaga:** runy pochodzą z różnych podziałów danych (`split_version`), "
+            "więc ich wyniki walidacji nie są porównywalne."
+        )
+    return note
+
+
 def render_report(
     rows: Sequence[dict[str, str]],
     *,
@@ -132,6 +152,7 @@ def render_report(
             "(np. top-3 przy mniej niż 3 klasach). Wiersze z `smoke` w uwagach są przebiegami "
             "technicznymi na 2 nagraniach na gatunek — nie są wynikami badania; dotyczy to także "
             "sekcji 3–4, bo korzystają z tych samych runów (`eval_test`/`eval_own`).",
+            selection_note(rows),
             "## 2. Runy i seedy\n\n" + run_list,
             "## 3. Pary mylące\n\n"
             + _pairs_section(rows, runs_dir, species_pairs or {}),

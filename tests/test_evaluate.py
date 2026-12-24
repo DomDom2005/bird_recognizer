@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
+import pytest
 import torch
 import yaml
 
 from bird_recognizer.cli import main
 from bird_recognizer.eval.evaluate import load_run
 from bird_recognizer.eval.report import render_report
+from bird_recognizer.models.mfcc_baseline import MFCCBaseline
 from support import make_catalog_with_audio, write_wav
 
 
@@ -120,15 +123,49 @@ def test_eval_unknown_run_exits_three(tmp_dir: Path) -> None:
     assert main(_argv(tmp_dir, "eval", "--run", "nie-ma-takiego-runu")) == 3
 
 
-def test_eval_rejects_mfcc_run(tmp_dir: Path) -> None:
-    _seed_run(tmp_dir)
-    assert main(_argv(tmp_dir, "--smoke", "train", "mfcc")) == 0
-    mfcc_run = next(
-        path.name
-        for path in (tmp_dir / "runs").iterdir()
-        if path.is_dir() and path.name.endswith("-mfcc-svm-s42")
+@pytest.mark.parametrize("clf", ["svm", "rf"])
+def test_eval_scores_mfcc_run_like_training_did(tmp_dir: Path, clf: str) -> None:
+    make_catalog_with_audio(tmp_dir / "data", per_species=4)
+    assert main(_argv(tmp_dir, "prep", "cache")) == 0
+    assert main(_argv(tmp_dir, "data", "split")) == 0
+    assert main(_argv(tmp_dir, "--smoke", "train", "mfcc", "--clf", clf)) == 0
+    run_dir = next((tmp_dir / "runs").glob(f"*-mfcc-{clf}-s42"))
+    assert main(_argv(tmp_dir, "eval", "--run", run_dir.name)) == 0
+    trained = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["test"]
+    evaluated = json.loads(
+        (run_dir / "eval_test" / "metrics.json").read_text(encoding="utf-8")
     )
-    assert main(_argv(tmp_dir, "eval", "--run", mfcc_run)) == 4
+    assert evaluated["n_recordings"] == trained["recording_n"]
+    assert evaluated["recording"]["top1"] == trained["recording_top1"]
+    assert evaluated["aug"] == "none"
+    assert bool(evaluated["coverage"]) == (clf == "rf"), "SVM nie zwraca prawdopodobieństw"
+    # Commands that need spectrogram models or calibrated confidence still refuse.
+    assert main(_argv(tmp_dir, "aggregate", "--run", run_dir.name)) == 4
+    assert main(_argv(tmp_dir, "error-analysis", "--run", run_dir.name)) == 4
+    own = _argv(tmp_dir, "eval", "--run", run_dir.name, "--split", "own")
+    assert main(own) == 4
+
+
+def test_svm_scores_use_the_fitted_scaler() -> None:
+    """Regression: raw features reached the SVM, so it always answered one class."""
+    rng = np.random.default_rng(0)
+    labels = np.repeat([0, 1, 2], 20)
+    features = rng.normal(size=(60, 4)) + labels[:, None] * 5.0
+    features = features * 100.0 - 4000.0
+    model = MFCCBaseline.fit(features, labels, kind="svm")
+    assert model.predict(features).tolist() == model.model.predict(features).tolist()
+    assert (model.predict(features) == labels).mean() > 0.95
+
+
+def test_mfcc_scores_put_unseen_classes_last() -> None:
+    features = np.array([[0.0, 0.0], [0.1, 0.0], [5.0, 5.0], [5.1, 5.0]])
+    labels = np.array([1, 1, 3, 3])
+    for kind in ("svm", "rf"):
+        model = MFCCBaseline.fit(features, labels, kind=kind)
+        scores = model.class_scores(features, 5)
+        assert scores.shape == (4, 5)
+        assert scores.argmax(axis=1).tolist() == model.predict(features).tolist()
+        assert (scores[:, [0, 2, 4]].max(axis=1) <= scores[:, [1, 3]].min(axis=1)).all()
 
 
 def test_eval_without_checkpoint_exits_four(tmp_dir: Path) -> None:

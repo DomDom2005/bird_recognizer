@@ -6,9 +6,10 @@ który patrzy na spektrogram okna bez rekurencji?**
 
 > **Status: wersja minimalna ukończona — etapy 1–8** (patrz `project info/SPEC.md` §15).
 > Dane, cache, cztery rodziny modeli, **pełna macierz ablacji (5 grup, 13 runów na całym zbiorze)**,
-> ewaluacja, analiza błędów, generator tabeli i demo są gotowe. Najlepszy wynik: CNN z oknem 10 s
-> (test macro-F1 0,736). Otwarte pozostają tylko rzeczy ludzi: zbiór własny nagrań, wnioski
-> w `docs/experiments.md` i ewentualne powtórzenia na 3 seedach.
+> ewaluacja, analiza błędów, generator tabeli i demo są gotowe. Model wybrany według walidacji:
+> CRNN-GRU (test macro-F1 0,707); najwyższy wynik testowy ma CNN z oknem 10 s (0,736).
+> Otwarte: uruchomienie `study` (3 seedy, MFCC, szerszy train — kod gotowy, wyników jeszcze
+> nie ma), zbiór własny nagrań i wnioski w `docs/experiments.md`.
 
 > **Nowy w projekcie?** Zacznij od [`docs/przewodnik.md`](docs/przewodnik.md) — prosty słownik
 > terminów i wyjaśnienie, jak wszystko się łączy, bez żargonu.
@@ -132,6 +133,21 @@ Każdy run macierzy to osobny katalog w `runs/`; definicja grupy (run referencyj
 ląduje w `runs/ablation_<grupa>.json`. `report` generuje `docs/experiments.md` z `runs/index.csv`,
 a sekcję „Wnioski” uzupełnia człowiek.
 
+Mocniejsze wnioski: 3 seedy, MFCC i więcej nagrywających w train:
+
+```bash
+bird_recognizer data split --widen-train     # raz: część nagrywających z val do train, test bez zmian
+python scripts/check_leakage.py --data-dir data
+bird_recognizer study --epochs 15 --plan     # co zostało do policzenia, bez treningu
+bird_recognizer study --epochs 15            # 13 konfiguracji x 3 seedy -> docs/experiments-seeds.md
+bird_recognizer study --epochs 15 --groups mfcc rnn window recordists   # krótsza wersja
+```
+
+`study` można przerwać i uruchomić ponownie: ukończone runy rozpoznaje i pomija, a konfiguracje
+wspólne dla kilku grup liczy raz. Model wybiera według średniej **walidacji** po seedach. Grupa
+`recordists` porównuje cały train z wariantem ograniczonym do 7 nagrywających, przy tym samym
+val i teście. Poprzedni podział zostaje w `data/splits-v1-*.json`.
+
 Ewaluacja i analiza błędów (etap 7):
 
 ```bash
@@ -192,13 +208,21 @@ test vs zbiór własny (`eval_own`). Wnioski badawcze dopisuje człowiek w sekcj
 | `pretrained` | scratch / ImageNet | 0,644 / **0,698** | transfer +0,054, ale wciąż poniżej CNN/CRNN |
 | `pool` | mean / attention | 0,707 / **0,716** | attention +0,009 = szum jednego seeda |
 
-**Najlepszy wynik całości:** CNN z oknem **10 s** — test macro-F1 **0,736**, top-1 0,772,
-top-3 0,902. Trzy konfiguracje występują w dwóch grupach (np. CNN 3 s basic w `rnn`, `aug`
+**Wybór modelu.** Według walidacji wygrywa **CRNN-GRU, okno 3 s**: val 0,722, test macro-F1
+**0,707**. CNN z oknem **10 s** ma najwyższy wynik testowy (0,736, top-1 0,772, top-3 0,902), ale
+na walidacji jest minimalnie niżej (0,721), więc podanie 0,736 jako wyniku projektu byłoby wyborem
+modelu według testu. Różnica na walidacji (0,002) jest zbyt mała, by przy jednym seedzie
+rozstrzygać między nimi.
+
+**Baseline MFCC** nie ma jeszcze wyników na pełnym zbiorze. SVM miał błąd (predykcja omijała
+skalowanie cech), poprawiony 2026-12-24; wcześniejsze runy `mfcc-svm` są nieważne.
+
+Trzy konfiguracje występują w dwóch grupach (np. CNN 3 s basic w `rnn`, `aug`
 i `window`) i dały identyczne liczby, co potwierdza powtarzalność runów na GPU.
 
 Różnica CNN vs CRNN-GRU (+0,003) i mean vs attention (+0,009) jest w granicach szumu **jednego
-seeda**, więc nie ma podstaw ogłaszać przewagi rekurencji ani attention; 3 seeda i wnioski należą
-do człowieka. Każdy run zapisuje `config.yaml`, seed, urządzenie i `git_sha`.
+seeda**, więc nie ma podstaw ogłaszać przewagi rekurencji ani attention; trzy seedy liczy
+`study`, a wnioski należą do człowieka. Każdy run zapisuje `config.yaml`, seed, urządzenie i `git_sha`.
 
 Zbiór własny (`data/own/<gatunek>/`, sekcja `own`) to zadanie człowieka — bez niego raport jawnie
 pokazuje brak danych, a nie wyniki podstawione.
@@ -211,7 +235,7 @@ ruff check .
 pytest --cov=bird_recognizer.eval --cov-report=term-missing   # bramka pokrycia etapu 7
 ```
 
-Stan: **269 testów**; pokrycie całości ~91% (`eval/` 96%, `models/` 83–100%, `train/` 93–100%,
+Stan: **292 testy**; pokrycie całości ~91% (`eval/` 96%, `models/` 83–100%, `train/` 93–100%,
 `ablation.py` 90%, `data/` 88–100%, `xc/` 90–94%). Zakres: konfiguracja, redakcja sekretów,
 blokada sieci, klient API, katalog, pobieranie, podział i wyciek, audio, okna, log-mel, cache,
 modele (CNN, CRNN, transfer), augmentacje (basic i full), pętla treningu, metryki (macro-F1,
@@ -224,7 +248,7 @@ balanced accuracy, per-class, pary pomyłek), agregacja mean/vote z coverage, an
 bird_recognizer/
 ├── project info/          # SPEC.md, PLAN.md, AGENTS.md
 ├── configs/               # default.yaml (progi), species.yaml (12 gatunków)
-├── src/bird_recognizer/   # config, errors, logging_setup, cli, models_registry, ablation, demo
+├── src/bird_recognizer/   # config, errors, logging_setup, cli, models_registry, ablation, study, demo
 │   ├── xc/                # client, catalog, download
 │   ├── data/              # splits, audio, windows, spectrogram, dataset (cache)
 │   ├── models/            # cnn, crnn, transfer, mfcc_baseline
@@ -249,11 +273,13 @@ Pełne drzewo: `project info/SPEC.md` §5. Dane (`data/`) i wyniki (`runs/`) są
   oczekiwany i raportowany osobno. **Zbioru własnego jeszcze nie ma**, więc sekcja `own`
   w raporcie jest pusta (nie podstawiamy w zamian żadnych danych).
 - **Macierz ablacji to jeden seed** (42). Różnice rzędu ±0,01 (CNN vs CRNN-GRU, mean vs attention)
-  nie są istotne statystycznie; 3 seeda to rozszerzenie, nie część wersji minimalnej.
+  nie są rozstrzygające. `study` powtarza macierz na 3 seedach, ale mierzy tylko losowość treningu,
+  nie niepewność małego zbioru testowego (np. wróbel ma w nim 4 nagrania).
 - Trening na GPU bywa niedeterministyczny mimo seeda; raportujemy urządzenie przy każdym runie.
 - Grupy nagrywających są bardzo nierówne (jeden nagrywający = setki plików), więc train zbiera
   kilku najpłodniejszych, a val/test — dziesiątki mniejszych; podział jest deterministyczny
-  i bez wycieku, ale nie jest losowaniem pojedynczych nagrań.
+  i bez wycieku, ale nie jest losowaniem pojedynczych nagrań. `data split --widen-train` przenosi
+  do train ok. połowę nagrywających z val; walidacja jest wtedy mniejsza, a test ten sam.
 - Liczby w README to snapshoty z podaną datą; katalog xeno-canto rośnie, więc przed kolejnym
   etapem odśwież `data catalog` i zapisz nowe wartości.
 - Cache spektrogramów zajmuje **~1,6 MB na minutę audio** (6,06 GB dla 2897 nagrań / 3756 min),

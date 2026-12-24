@@ -315,6 +315,23 @@ Każdy wpis: co SPEC zakładał, co jest naprawdę, gdzie poprawiono.
     (c) `load_recording` budował maskę po osi mel zamiast po czasie; trening i `eval` jej nie
     używają. (d) `warmup_epochs` i `gain_db` nic nie robiły i zostały usunięte z configu; warmupu
     nie dodano, bo nowe runy przestałyby być porównywalne z macierzą.
+60. **Baseline MFCC+SVM zwracał zawsze jedną klasę (poprawione 2026-12-24).** `MFCCBaseline.scores`
+    wołał `decision_function` samego SVM, z pominięciem `StandardScaler` z pipeline'u, więc model
+    uczony na cechach przeskalowanych dostawał surowe. Random Forest nie był dotknięty. Smoke test
+    sprawdzał tylko, że run powstaje, dlatego błąd przeszedł; teraz pilnuje go test regresji.
+    Wszystkie wcześniejsze runy `mfcc-svm` są nieważne.
+61. **Wybór modelu według testu (poprawione 2026-12-24).** README podawało CNN 10 s (test 0,736)
+    jako najlepszy wynik, a na walidacji minimalnie wygrywa CRNN-GRU (0,7224 wobec 0,7205; test
+    0,707). `report` i `study` wskazują teraz model według walidacji. Wbudowane modele demo zostają.
+62. **Więcej nagrywających w train bez zmiany testu (2026-12-24).** `make_split` wypełnia val i test
+    najmniejszymi grupami, więc w train zostało 7 nagrywających. `data split --widen-train` przenosi
+    do train ok. połowę nagrywających z val (parami według wielkości, min. 5 nagrań gatunku zostaje
+    w val). Zbiór testowy się nie zmienia, ale walidacja tak, więc nowych i starych wyników `val`
+    nie wolno porównywać; `split_version` trafia do `runs/index.csv`. Przy okazji: katalogi
+    `data/window5` i `data/window10` zachowywały stary `splits.json`; teraz są odświeżane.
+63. **Studium na 3 seedach (2026-12-24).** `study` liczy 13 unikalnych konfiguracji na każdym seedzie,
+    jest wznawialne i zapisuje `docs/experiments-seeds.md`. Sprawdzone tylko na sztucznych
+    nagraniach: pełnych wyników nie ma, bo wymagają `data/` i GPU właściciela.
 
 ## Wznowienie po przerwie (2026-11-18)
 

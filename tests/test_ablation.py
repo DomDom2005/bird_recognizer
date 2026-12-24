@@ -14,7 +14,7 @@ from bird_recognizer.eval.report import render_report, render_table, select_rows
 from bird_recognizer.train.runner import load_index
 from support import make_catalog_with_audio
 
-GROUP_NAMES = ("rnn", "window", "aug", "pretrained", "pool")
+GROUP_NAMES = ("rnn", "window", "aug", "pretrained", "pool", "mfcc", "recordists")
 
 
 # --------------------------------------------------------------------------- #
@@ -89,6 +89,11 @@ def test_prepare_window_data_links_raw_and_copies_split(tmp_dir: Path) -> None:
     assert linked.stat().st_nlink >= 2, "oczekiwano hard linku, nie kopii audio"
     assert (target / "catalog.jsonl").read_text(encoding="utf-8") == "{}\n"
     assert (target / "splits.json").is_file()
+
+    # A new split must reach the window directory, or its runs would use the old one.
+    (base / "splits.json").write_text('{"splits": {"train": ["XC1"]}}', encoding="utf-8")
+    ablation.prepare_window_data(base, 5.0)
+    assert (target / "splits.json").read_bytes() == (base / "splits.json").read_bytes()
 
 
 # --------------------------------------------------------------------------- #
@@ -180,6 +185,15 @@ def test_render_report_is_marked_generated_and_keeps_conclusions_for_human() -> 
     for row in ROWS:
         assert row["run_id"] in text
     assert "Pary mylące" in text
+
+
+def test_report_names_the_run_chosen_by_validation() -> None:
+    better_test = {**_row("run-t", "0.900"), "val_macro_f1": "0.300"}
+    text = render_report([better_test, *ROWS])
+    assert "**Wybór według walidacji:** `run-a` (val 0.500, test 0.400)" in text
+    assert "różnych podziałów" not in text
+    mixed = render_report([ROWS[0], {**ROWS[1], "split_version": "v2-abc"}])
+    assert "różnych podziałów" in mixed
 
 
 def test_write_report_creates_file(tmp_dir: Path) -> None:

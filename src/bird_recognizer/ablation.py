@@ -6,6 +6,9 @@ cnn / crnn-rnn-pool / arch-weights), ``window_s`` or ``aug``. The JSON written t
 ``runs/ablation_<group>.json`` records every run id together with that single
 difference, so the claim "one change = one run" is checkable without reading logs.
 
+The ``mfcc`` group compares the two classical classifiers and ``recordists`` limits how
+many recordists the training split may use; both keep every other setting equal.
+
 The window group needs a cache built for a different window geometry; the files under
 ``data/window5`` and ``data/window10`` are hard links to ``data/raw`` (no extra audio
 copy) plus the same catalog and split.
@@ -43,6 +46,8 @@ class Variant:
     window_s: float = DEFAULT_WINDOW_S
     aug: str = "basic"
     description: str = ""
+    #: Keep only the N most prolific training recordists; ``None`` = the whole split.
+    train_recordists: int | None = None
 
     def architecture(self) -> str:
         """Model recipe as one string — the ablation knob for model-level groups."""
@@ -55,14 +60,17 @@ class Variant:
         if self.model == "transfer":
             weights = "imagenet" if self.options.get("pretrained") else "scratch"
             return f"{self.options.get('arch', 'resnet18')}-{weights}"
+        if self.model == "mfcc":
+            return f"mfcc-{self.options.get('clf', 'svm')}"
         return self.model
 
     def settings(self) -> dict[str, Any]:
-        """The three knobs an ablation may vary; everything else must stay equal."""
+        """The knobs an ablation may vary; everything else must stay equal."""
         return {
             "architecture": self.architecture(),
             "window_s": float(self.window_s),
             "aug": self.aug,
+            "train_recordists": self.train_recordists,
         }
 
     def tag(self, group: str) -> str:
@@ -124,6 +132,20 @@ GROUPS: dict[str, tuple[Variant, ...]] = {
             description="CRNN z poolingiem attention",
         ),
     ),
+    # MFCC features are never augmented, hence aug="none" in both arms.
+    "mfcc": (
+        Variant("svm", "mfcc", {"clf": "svm"}, aug="none", description="MFCC + SVM (RBF)"),
+        Variant("rf", "mfcc", {"clf": "rf"}, aug="none", description="MFCC + Random Forest"),
+    ),
+    "recordists": (
+        Variant("all", "cnn", description="wszyscy nagrywający z train"),
+        Variant(
+            "top7",
+            "cnn",
+            description="tylko 7 nagrywających o największej liczbie nagrań",
+            train_recordists=7,
+        ),
+    ),
 }
 
 GROUP_TITLES: dict[str, str] = {
@@ -132,6 +154,8 @@ GROUP_TITLES: dict[str, str] = {
     "aug": "Co daje augmentacja (none vs basic vs full)",
     "pretrained": "Ile daje transfer z ImageNet (od zera vs wstępnie wytrenowane)",
     "pool": "Czy attention nad sekwencją pomaga (mean vs attention)",
+    "mfcc": "Klasyczny baseline MFCC (SVM vs Random Forest)",
+    "recordists": "Ile daje więcej nagrywających w zbiorze treningowym (wszyscy vs 7)",
 }
 
 
@@ -185,7 +209,11 @@ def config_for_variant(config: Config, variant: Variant) -> Config:
 
 
 def prepare_window_data(base_data_dir: Path, window_s: float) -> Path:
-    """Create ``data/window<N>`` with hard-linked audio and copied catalog/splits."""
+    """Create ``data/window<N>`` with hard-linked audio and current catalog/splits.
+
+    Catalog and split are refreshed on every call: a stale ``splits.json`` here would
+    train one window length on a different split than the others.
+    """
     base = Path(base_data_dir)
     target = window_data_dir(base, window_s)
     (target / "raw").mkdir(parents=True, exist_ok=True)
@@ -202,7 +230,9 @@ def prepare_window_data(base_data_dir: Path, window_s: float) -> Path:
     for name in ("catalog.jsonl", "splits.json"):
         source = base / name
         destination = target / name
-        if source.is_file() and not destination.exists():
+        if source.is_file() and not (
+            destination.is_file() and destination.read_bytes() == source.read_bytes()
+        ):
             shutil.copy2(source, destination)
     return target
 

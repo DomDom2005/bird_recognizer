@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -20,7 +21,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from ..config import Config
+from ..config import AugmentConfig, Config, TrainingConfig
 from ..data.audio import load_audio
 from ..data.dataset import META_FILENAME, WindowRef, kept_windows, raw_audio_path
 from ..errors import ModelError
@@ -126,10 +127,20 @@ class MFCCBaseline:
         classifier = self.model[-1]
         if hasattr(classifier, "predict_proba"):
             return np.asarray(self.model.predict_proba(features), dtype=np.float64)
-        decision = np.asarray(classifier.decision_function(features), dtype=np.float64)
+        # Through the pipeline, not the bare classifier: the SVM was fitted on scaled features.
+        decision = np.asarray(self.model.decision_function(features), dtype=np.float64)
         if decision.ndim == 1:
             decision = np.stack([-decision, decision], axis=1)
         return decision
+
+    def class_scores(self, features: np.ndarray, n_classes: int) -> np.ndarray:
+        """Scores with one column per class index; classes unseen in training rank last."""
+        scores = self.scores(features)
+        full = np.repeat(scores.min(axis=1, keepdims=True) - 1.0, n_classes, axis=1)
+        if self.kind == "rf":
+            full[:] = 0.0
+        full[:, self.classes_] = scores
+        return full
 
     def predict(self, features: np.ndarray) -> np.ndarray:
         return self.classes_[np.argmax(self.scores(features), axis=1)]
@@ -147,7 +158,21 @@ def features_from_refs(
     """
     if not refs:
         return np.zeros((0, 2 * N_MFCC), dtype=np.float32), np.zeros(0, dtype=np.int64), []
+    features, labels, groups = _window_features(
+        replace(config, seed=0, augment=AugmentConfig(), training=TrainingConfig()),
+        str(data_dir),
+        tuple(refs),
+    )
+    return features, labels, list(groups)
 
+
+@lru_cache(maxsize=3)
+def _window_features(
+    config: Config,
+    data_dir: str,
+    refs: tuple[WindowRef, ...],
+) -> tuple[np.ndarray, np.ndarray, tuple[str, ...]]:
+    """Decode and featurise once per split; every classifier and seed reuses the result."""
     grouped: dict[str, list[WindowRef]] = defaultdict(list)
     for ref in refs:
         grouped[ref.recording_id].append(ref)
@@ -159,7 +184,7 @@ def features_from_refs(
 
     for recording_id in sorted(grouped):
         recording_refs = grouped[recording_id]
-        audio_file = raw_audio_path(data_dir, recording_id)
+        audio_file = raw_audio_path(Path(data_dir), recording_id)
         if audio_file is None:
             LOGGER.warning("%s: brak pliku audio — pomijam w baseline MFCC", recording_id)
             continue
@@ -186,4 +211,7 @@ def features_from_refs(
 
     if not features:
         raise ModelError("brak cech MFCC — sprawdź cache i data/raw")
-    return np.stack(features), np.asarray(labels, dtype=np.int64), groups
+    matrix, targets = np.stack(features), np.asarray(labels, dtype=np.int64)
+    matrix.flags.writeable = False
+    targets.flags.writeable = False
+    return matrix, targets, tuple(groups)

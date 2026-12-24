@@ -336,7 +336,8 @@ Katalogi poza repo (gitignore): `data/` (`raw/`, `cache/`, `own/`, `catalog.json
 ```
 bird_recognizer data catalog  [--species NAME ...] [--refresh] [--country poland]
 bird_recognizer data download [--species NAME ...] [--limit N] [--retry-failed] [--force]
-bird_recognizer data split    [--seed 42] [--force]
+bird_recognizer data split    [--seed 42] [--force | --widen-train]
+bird_recognizer study         [--seeds 42 43 44] [--groups ...] [--epochs N] [--plan] [--out PLIK]
 bird_recognizer prep cache    [--species NAME ...] [--limit N] [--force] [--verify]
 bird_recognizer train mfcc    [--clf {svm,rf}] [--deltas]
 bird_recognizer train cnn     [--aug {none,basic,full}] [--epochs N]
@@ -473,6 +474,11 @@ Liczbę parametrów zmierz i zapisz w `runs/<run_id>/env.txt`; nie wpisuj do dok
 |`aug`|none vs basic (shift+noise) vs full (+mixup+SpecAugment)|co daje augmentacja|
 |`pretrained`|od zera vs ImageNet|ile daje transfer|
 |`pool`|mean vs attention|czy attention nad sekwencją pomaga|
+|`mfcc`|SVM vs Random Forest|poziom klasycznego baseline'u|
+|`recordists`|cały train vs 7 największych nagrywających|ile daje różnorodność nagrywających|
+
+`study` liczy macierz na kilku seedach i wybiera konfigurację według średniej **walidacji**; test
+jest tylko raportowany. Runy różnych podziałów rozróżnia `split_version` w `runs/index.csv`.
 
 Zasady: jeden wariant = jeden run = jeden seed (potem 3 seeda dla wariantu głównego, jeśli czas pozwoli); ten sam split i ten sam `n`; każdy run ma identyczny budżet epok i wczesne zatrzymanie. **Nie porównuj runów na różnych podziałach.**
 

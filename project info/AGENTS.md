@@ -24,6 +24,8 @@ bird_recognizer train crnn --pool attention --smoke
 bird_recognizer train transfer --arch resnet18 --scratch --smoke   # bez sieci
 bird_recognizer train transfer --arch resnet18 --smoke            # wagi ImageNet (raz, sieć)
 bird_recognizer ablate --group rnn --smoke
+bird_recognizer data split --widen-train       # raz; test bez zmian, stary podział zostaje w data/
+bird_recognizer study --epochs 15 --plan && bird_recognizer study --epochs 15   # 3 seedy, wznawialne
 bird_recognizer report --runs RUN1 RUN2 RUN3 --out docs/experiments.md
 bird_recognizer eval --run RUN --split test
 bird_recognizer aggregate --run RUN --method vote
@@ -47,6 +49,7 @@ używaj równoważnej formy `python -m bird_recognizer.cli <komenda>`.
   Nie zmieniaj `splits.json` w trakcie porównywania runów (bez `--force` i bez wpisu w dzienniku).
 - Jedna zmiana = jeden run = jeden katalog w `runs/`. Run bez configu, seeda i `git_sha` nie istnieje.
 - Hiperparametry i progi wyłącznie w `configs/default.yaml`; żadnych liczb w kodzie modeli.
+- Model wybieramy według walidacji (średnia po seedach); wynik testowy tylko raportujemy.
 - Augmentacje tylko na zbiorze treningowym; walidacja i test zawsze czyste.
 - Przed użyciem pola lub parametru API sprawdź https://xeno-canto.org/explore/api.
   Jeśli dokumentacja przeczy `SPEC.md`, wygrywa dokumentacja — popraw SPEC i dziennik.
