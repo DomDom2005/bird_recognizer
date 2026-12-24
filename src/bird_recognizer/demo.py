@@ -20,13 +20,14 @@ from .data.spectrogram import mel_spectrogram
 from .data.windows import iter_window_signals, plan_windows, valid_frames
 from .errors import DataError
 from .eval.evaluate import RunBundle, model_probs, species_names
+from .eval.multilabel import top_windows_mean
 
 LOGGER = logging.getLogger(__name__)
 
 DISCLAIMER = (
-    "**To wynik eksperymentalny.** Model rozpoznaje 12 gatunków polskich ptaków "
-    "śpiewających, uczony na nagraniach z xeno-canto (jeden kraj, mikrofony kierunkowe). "
-    "Nie służy do identyfikacji gatunków chronionych ani do decyzji terenowych."
+    "**To wynik eksperymentalny.** Model rozpoznaje tylko gatunki ze swojej listy "
+    "(liczba gatunków: {count}), uczony na nagraniach z xeno-canto (jeden kraj, mikrofony "
+    "kierunkowe). Nie służy do identyfikacji gatunków chronionych ani do decyzji terenowych."
 )
 
 
@@ -39,10 +40,10 @@ def ranking(bundle: RunBundle, probabilities: np.ndarray, top: int = 3) -> list[
     return scored[:top]
 
 
-def predict_file(
+def score_file(
     bundle: RunBundle, path: Path
-) -> tuple[list[tuple[str, float]], list[float], np.ndarray]:
-    """Score one audio file; returns top-3, kept-window starts and the raw signal."""
+) -> tuple[np.ndarray, list[float], np.ndarray]:
+    """Window probabilities, kept-window starts and the raw signal of one audio file."""
     signal = load_audio(Path(path), bundle.config.audio)
     plan = plan_windows(signal, bundle.config.audio, bundle.config.gating)
     frames: list[np.ndarray] = []
@@ -57,9 +58,47 @@ def predict_file(
     if not frames:
         raise DataError("nagranie nie ma okien, które przeszły bramkowanie ciszy")
     probabilities = model_probs(
-        bundle.model, np.stack(frames).astype(np.float32), lengths, bundle.device
+        bundle.model,
+        np.stack(frames).astype(np.float32),
+        lengths,
+        bundle.device,
+        activation=bundle.activation,
     )
+    return probabilities, starts, signal
+
+
+def predict_file(
+    bundle: RunBundle, path: Path
+) -> tuple[list[tuple[str, float]], list[float], np.ndarray]:
+    """Score one audio file; returns top-3, kept-window starts and the raw signal."""
+    probabilities, starts, signal = score_file(bundle, path)
     return ranking(bundle, probabilities.mean(axis=0)), starts, signal
+
+
+def detected_species(
+    bundle: RunBundle, probabilities: np.ndarray
+) -> list[tuple[str, float, float]]:
+    """``(species, score, threshold)`` of every species above its own threshold."""
+    names = species_names(bundle.config)
+    scores = top_windows_mean(probabilities, bundle.config.multilabel.top_windows)
+    found = [
+        (names[index], float(score), bundle.thresholds[index])
+        for index, score in enumerate(scores)
+        if score >= bundle.thresholds[index]
+    ]
+    return sorted(found, key=lambda item: item[1], reverse=True)
+
+
+def detection_text(bundle: RunBundle, found: list[tuple[str, float, float]]) -> str:
+    if not found:
+        return (
+            f"**Nie wykryto żadnego z gatunków, które zna model "
+            f"(liczba gatunków: {len(bundle.config.species)}).**"
+        )
+    listed = ", ".join(
+        f"{name} {score:.0%} (próg {threshold:.0%})" for name, score, threshold in found
+    )
+    return f"**Wykryte gatunki ({len(found)}):** {listed}"
 
 
 def render_spectrogram(bundle: RunBundle, signal: np.ndarray, starts: list[float]):
@@ -100,7 +139,7 @@ def model_card(bundle: RunBundle) -> str:
     return (
         f"**Model:** `{bundle.model_name}` ({options}){parameters} · run `{bundle.run_id}` "
         f"· seed {bundle.config.seed} · okno {bundle.config.audio.window_s:g} s "
-        f"· urządzenie {bundle.device}\n\n{DISCLAIMER}"
+        f"· urządzenie {bundle.device}\n\n{DISCLAIMER.format(count=len(bundle.config.species))}"
     )
 
 
@@ -109,6 +148,11 @@ def model_label(bundle: RunBundle) -> str:
     name = bundle.model_name.upper()
     if bundle.model_name == "crnn":
         name = f"CRNN-{str(bundle.options.get('rnn', 'gru')).upper()}"
+    if bundle.task == "multilabel":
+        return (
+            f"{name}, okno {bundle.config.audio.window_s:g} s — kilka gatunków naraz "
+            f"(liczba gatunków: {len(bundle.config.species)})"
+        )
     score = ""
     metrics_file = bundle.directory / "metrics.json"
     if metrics_file.is_file():
@@ -123,12 +167,19 @@ def predict_for_ui(bundle: RunBundle, path: str | None):
     """Gradio callback: never raises — returns a readable message instead."""
     if not path:
         return {}, None, "Wgraj plik audio (wav, mp3, ogg, flac, m4a)."
+    summary = ""
     try:
-        top, starts, signal = predict_file(bundle, Path(path))
+        if bundle.task == "multilabel":
+            probabilities, starts, signal = score_file(bundle, Path(path))
+            found = detected_species(bundle, probabilities)
+            top = [(name, score) for name, score, _threshold in found]
+            summary = detection_text(bundle, found) + "\n\n"
+        else:
+            top, starts, signal = predict_file(bundle, Path(path))
     except (DataError, OSError) as exc:
         return {}, None, f"**BŁĄD:** {exc}"
     figure = render_spectrogram(bundle, signal, starts)
-    return {name: probability for name, probability in top}, figure, model_card(bundle)
+    return {name: probability for name, probability in top}, figure, summary + model_card(bundle)
 
 
 def build_app(bundles: dict[str, RunBundle]):
@@ -141,7 +192,15 @@ def build_app(bundles: dict[str, RunBundle]):
     first = bundles[names[0]]
 
     def run(path: str | None, name: str):
-        return predict_for_ui(bundles.get(name, first), path)
+        bundle = bundles.get(name, first)
+        species, figure, message = predict_for_ui(bundle, path)
+        if bundle.task != "multilabel":
+            return gr.Label(species, num_top_classes=3, label="Top-3 gatunki"), figure, message
+        # Every detected species is shown, not only the best three.
+        shown = gr.Label(
+            species, num_top_classes=len(bundle.config.species), label="Wykryte gatunki"
+        )
+        return shown, figure, message
 
     with gr.Blocks(title="bird_recognizer") as app:
         gr.Markdown(
@@ -190,12 +249,15 @@ def smoke_check(bundle: RunBundle) -> int:
     target = Path(bundle.config.paths.data_dir) / ".demo_smoke.wav"
     try:
         path = _synthetic_wav(target)
-        top, starts, _signal = predict_file(bundle, path)
+        probabilities, starts, _signal = score_file(bundle, path)
     finally:
         target.unlink(missing_ok=True)
     print(f"Demo smoke (run {bundle.run_id}, device={bundle.device}):")
     print(f"  plik syntetyczny: 6 s ton 1000 Hz, okien: {len(starts)}")
-    for name, probability in top:
-        print(f"  {name}: {probability:.3f}")
+    if bundle.task == "multilabel":
+        print("  " + detection_text(bundle, detected_species(bundle, probabilities)))
+    else:
+        for name, probability in ranking(bundle, probabilities.mean(axis=0)):
+            print(f"  {name}: {probability:.3f}")
     print("  UWAGA: to nie jest wynik badania — test okablowania demo.")
     return 0

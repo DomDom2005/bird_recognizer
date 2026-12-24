@@ -315,6 +315,13 @@ Każdy wpis: co SPEC zakładał, co jest naprawdę, gdzie poprawiono.
     (c) `load_recording` budował maskę po osi mel zamiast po czasie; trening i `eval` jej nie
     używają. (d) `warmup_epochs` i `gain_db` nic nie robiły i zostały usunięte z configu; warmupu
     nie dodano, bo nowe runy przestałyby być porównywalne z macierzą.
+60. **Tryb wielogatunkowy (2026-12-24).** Dodano `prep mix`, `train multilabel` i proponowaną listę
+    24 gatunków (`docs/wiele-gatunkow.md`). (a) Mieszanki powstają z dźwięku, nie z cache, bo cache
+    jest normalizowany per okno i nie zna głośności. (b) `load_run` brał listę gatunków z bieżącego
+    configu, więc model 12-gatunkowy nie wczytałby się przy 24 gatunkach; teraz bierze ją z runu.
+    (c) `also` jest maskowane w stracie i metrykach. (d) Sprawdzono tylko na sygnałach
+    syntetycznych; wyników na nagraniach ptaków nie ma. APP_SPEC wykluczał wieloetykietowość;
+    właściciel zlecił ją jako rozszerzenie etapu 9.
 
 ## Wznowienie po przerwie (2026-11-18)
 

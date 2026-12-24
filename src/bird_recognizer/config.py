@@ -132,6 +132,20 @@ class TrainingConfig:
 
 
 @dataclass(frozen=True)
+class MultiLabelConfig:
+    """Several species at once: synthetic mixtures, loss and decision settings."""
+
+    mix_seed: int = 42
+    mixes_per_recording: int = 12
+    max_sources: int = 3
+    max_attenuation_db: float = 10.0
+    pos_weight_max: float = 10.0
+    top_windows: int = 2
+    default_threshold: float = 0.5
+    min_calibration_positives: int = 5
+
+
+@dataclass(frozen=True)
 class PathsConfig:
     """Where data and run artefacts live; both are outside the repo (SPEC §7)."""
 
@@ -159,6 +173,7 @@ class Config:
     gating: GatingConfig = field(default_factory=GatingConfig)
     augment: AugmentConfig = field(default_factory=AugmentConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
+    multilabel: MultiLabelConfig = field(default_factory=MultiLabelConfig)
     paths: PathsConfig = field(default_factory=PathsConfig)
     seed: int = 42
     config_path: Path | None = None
@@ -367,6 +382,23 @@ def _validate_training(training: TrainingConfig) -> None:
         raise ConfigError("training.class_weight musi być balanced albo none")
 
 
+def _validate_multilabel(multilabel: MultiLabelConfig) -> None:
+    if multilabel.mixes_per_recording < 1 or multilabel.top_windows < 1:
+        raise ConfigError("multilabel: mixes_per_recording i top_windows muszą być >= 1")
+    if multilabel.mix_seed < 0:
+        raise ConfigError("multilabel.mix_seed nie może być ujemny")
+    if multilabel.max_sources < 2:
+        raise ConfigError("multilabel.max_sources musi być >= 2 (mieszanka to kilka gatunków)")
+    if multilabel.max_attenuation_db < 0:
+        raise ConfigError("multilabel.max_attenuation_db nie może być ujemne")
+    if multilabel.pos_weight_max < 1:
+        raise ConfigError("multilabel.pos_weight_max musi być >= 1")
+    if not 0 < multilabel.default_threshold < 1:
+        raise ConfigError("multilabel.default_threshold musi być w zakresie (0, 1)")
+    if multilabel.min_calibration_positives < 1:
+        raise ConfigError("multilabel.min_calibration_positives musi być >= 1")
+
+
 def _validate_config(config: Config) -> None:
     if len(config.species) < 2:
         raise ConfigError("Potrzebne są co najmniej 2 gatunki (klasyfikator)")
@@ -377,6 +409,7 @@ def _validate_config(config: Config) -> None:
     _validate_gating(config.gating)
     _validate_augment(config.augment)
     _validate_training(config.training)
+    _validate_multilabel(config.multilabel)
     for path in (config.paths.data_dir, config.paths.runs_dir):
         if not str(path).strip():
             raise ConfigError("paths: data_dir i runs_dir muszą być niepuste")
@@ -427,7 +460,17 @@ def load_config(
     raw = _read_yaml(path)
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: oczekiwano mapy klucz → wartość")
-    allowed = {"seed", "paths", "api", "audio", "spectrogram", "gating", "augment", "training"}
+    allowed = {
+        "seed",
+        "paths",
+        "api",
+        "audio",
+        "spectrogram",
+        "gating",
+        "augment",
+        "training",
+        "multilabel",
+    }
     unknown = sorted(set(raw) - allowed)
     if unknown:
         raise ConfigError(f"{path}: nieznane sekcje {unknown}")
@@ -439,6 +482,7 @@ def load_config(
     gating = _build(GatingConfig, raw.get("gating"), f"{path}:gating")
     augment = _build(AugmentConfig, raw.get("augment"), f"{path}:augment")
     training = _build(TrainingConfig, raw.get("training"), f"{path}:training")
+    multilabel = _build(MultiLabelConfig, raw.get("multilabel"), f"{path}:multilabel")
     paths = _build(PathsConfig, raw.get("paths"), f"{path}:paths")
 
     species_path = (
@@ -454,6 +498,7 @@ def load_config(
         gating=gating,
         augment=augment,
         training=training,
+        multilabel=multilabel,
         paths=paths,
         seed=seed,
         config_path=path,

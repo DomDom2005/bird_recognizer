@@ -72,3 +72,14 @@ training:
   label_smoothing: 0.0
   scheduler: cosine
   num_workers: 0       # Windows: >0 wymaga if __name__ == "__main__"
+
+# Tryb wielogatunkowy (`prep mix`, `train multilabel`). Nie wpływa na modele jednogatunkowe.
+multilabel:
+  mix_seed: 42               # osobno od `seed`, żeby powtórki na 3 seedach miały te same dane
+  mixes_per_recording: 12    # sztucznych mieszanek na nagranie z danego podziału
+  max_sources: 3             # w mieszance śpiewa od 2 do tylu gatunków
+  max_attenuation_db: 10.0   # o ile dB cichszy może być kolejny ptak od pierwszego
+  pos_weight_max: 10.0       # limit wagi rzadkich klas w BCE
+  top_windows: 2             # wynik nagrania = średnia z tylu najlepszych okien gatunku
+  default_threshold: 0.5     # gdy za mało przykładów do kalibracji progu gatunku
+  min_calibration_positives: 5

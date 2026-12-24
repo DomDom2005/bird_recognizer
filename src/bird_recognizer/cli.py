@@ -75,6 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Klasyfikacja gatunku ptaka z nagrania: dane, trening, ewaluacja.",
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument(
+        "--species-config",
+        type=Path,
+        default=None,
+        help="lista gatunków (domyślnie species.yaml obok --config)",
+    )
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--runs-dir", type=Path, default=None)
@@ -107,6 +113,9 @@ def build_parser() -> argparse.ArgumentParser:
     cache.add_argument("--limit", type=int, default=None, help="pierwsze N nagrań z katalogu")
     cache.add_argument("--force", action="store_true", help="przelicz także aktualny cache")
     cache.add_argument("--verify", action="store_true", help="tylko sprawdź cache")
+
+    mix = prep_sub.add_parser("mix", help="mieszanki kilku gatunków (tryb wielogatunkowy)")
+    mix.add_argument("--force", action="store_true", help="utwórz mieszanki od nowa")
 
     train = sub.add_parser("train", help="trenowanie modeli")
     train_sub = train.add_subparsers(dest="train_command", required=True)
@@ -171,6 +180,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="wariant augmentacji (domyślnie z configu)",
     )
     transfer.add_argument(
+        "--smoke",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="szybki przebieg na podzbiorze (także po podkomendzie)",
+    )
+
+    multilabel = train_sub.add_parser(
+        "multilabel", help="kilka gatunków naraz (wymaga wcześniej `prep mix`)"
+    )
+    multilabel.add_argument("--backbone", choices=["cnn", "crnn"], default="cnn")
+    multilabel.add_argument("--epochs", type=int, default=None, help="nadpisz liczbę epok")
+    multilabel.add_argument(
         "--smoke",
         action="store_true",
         default=argparse.SUPPRESS,
@@ -336,6 +357,19 @@ def _cmd_cache(config: Config, args: argparse.Namespace) -> int:
         print(f"  BŁĄD {error['id']}: {error['reason']}")
     if report.errors and report.processed == 0:
         return 3
+    return 0
+
+
+def _cmd_mix(config: Config, args: argparse.Namespace) -> int:
+    """Synthetic overlaps of several species, separately for every split."""
+    from .data.multilabel import build_mixtures, mixtures_dir
+
+    data_dir = config.paths.data_dir
+    _require_plan(data_dir)
+    for split in ("train", "val", "test"):
+        count, created = build_mixtures(config, data_dir, split=split, force=args.force)
+        state = "utworzone" if created else "aktualne"
+        print(f"{split}: {count} mieszanek ({state}) -> {mixtures_dir(data_dir, split)}")
     return 0
 
 
@@ -750,6 +784,60 @@ def _cmd_train_transfer(config: Config, args: argparse.Namespace) -> int:
     )
 
 
+def _print_multilabel(name: str, summary: dict) -> None:
+    recordings = summary["recordings"]
+    print(
+        f"  {name}, nagrania (n={recordings['n']}, "
+        f"gatunki z przykładami: {recordings['classes_with_examples']}"
+        f"/{len(recordings['per_class'])}): "
+        f"macro-F1={_fmt(recordings['macro_f1'])} "
+        f"mAP={_fmt(recordings['mean_average_precision'])} "
+        f"główny gatunek top1={_fmt(recordings['main_species_top1'])}"
+    )
+    background = recordings["background_species"]
+    print(
+        f"    gatunki w tle (also, n={background['n_listed']}): "
+        f"wykryte={_fmt(background['recall'])}"
+    )
+    mixtures = summary.get("mixtures")
+    if mixtures:
+        print(
+            f"  {name}, mieszanki (n={mixtures['n']}): "
+            f"macro-F1={_fmt(mixtures['macro_f1'])} "
+            f"mAP={_fmt(mixtures['mean_average_precision'])} "
+            f"dokładnie trafiony zestaw={_fmt(mixtures['exact_match'])}"
+        )
+
+
+def _cmd_train_multilabel(config: Config, args: argparse.Namespace) -> int:
+    from .train.multilabel import run_multilabel
+
+    device = _resolve_device(args)
+    options: dict[str, object] = (
+        {"pool": "attention", "rnn": "gru", "n_mels": config.spectrogram.n_mels}
+        if args.backbone == "crnn"
+        else {}
+    )
+    result = run_multilabel(
+        config,
+        config.paths.data_dir,
+        device=device,
+        model_name=args.backbone,
+        options=options,
+        training=_neural_training(config, args),
+        limit_per_species=SMOKE_LIMIT_PER_SPECIES if args.smoke else None,
+        smoke=bool(args.smoke),
+    )
+    print(
+        f"{args.backbone.upper()} (kilka gatunków naraz): run={result.run.run_id} "
+        f"({result.parameters} parametrów, {result.epochs_run} epok, "
+        f"{result.duration_s:.1f} s, device={device})"
+    )
+    _print_multilabel("val", result.val)
+    _print_multilabel("test", result.test)
+    return 0
+
+
 def _ablation_training(config: Config, args: argparse.Namespace) -> TrainingConfig:
     """One shared budget for every arm: same seed, split, epochs and lr (FR-11)."""
     training = config.training
@@ -878,6 +966,14 @@ def _cmd_eval(config: Config, args: argparse.Namespace) -> int:
     """Window and recording metrics for a saved run (FR-10)."""
     device = _resolve_device(args)
     bundle = evaluate_module.load_run(config, args.run, device=device)
+    if bundle.task == "multilabel":
+        from .eval.multilabel import evaluate_multilabel
+
+        summary = evaluate_multilabel(bundle, args.split)
+        print(f"Eval {bundle.run_id} / {args.split} (kilka gatunków naraz):")
+        _print_multilabel(args.split, summary)
+        print(f"  pliki: {bundle.directory / ('eval_' + args.split)}/multilabel_*")
+        return 0
     payload = evaluate_module.evaluate_split(bundle, args.split)
     recording = payload["recording"]
     vote = payload["vote"]
@@ -1060,7 +1156,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_console()
     args = build_parser().parse_args(argv)
     try:
-        config = load_config(args.config, env_file=args.env_file)
+        config = load_config(
+            args.config, species_path=args.species_config, env_file=args.env_file
+        )
         config = _apply_overrides(config, args)
         key = get_api_key()
         setup_logging("DEBUG" if args.verbose else "INFO", secrets=[key] if key else [])
@@ -1075,6 +1173,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     return _cmd_split(config, args)
             if args.command == "prep" and args.prep_command == "cache":
                 return _cmd_cache(config, args)
+            if args.command == "prep" and args.prep_command == "mix":
+                return _cmd_mix(config, args)
             if args.command == "ablate":
                 return _cmd_ablate(config, args)
             if args.command == "report":
@@ -1096,6 +1196,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     return _cmd_train_crnn(config, args)
                 if args.train_command == "transfer":
                     return _cmd_train_transfer(config, args)
+                if args.train_command == "multilabel":
+                    return _cmd_train_multilabel(config, args)
             LOGGER.error("Nieznana komenda: %s", args.command)
             return 1
 
