@@ -74,3 +74,9 @@ training:
   scheduler: cosine
   warmup_epochs: 1
   num_workers: 0       # Windows: >0 wymaga if __name__ == "__main__"
+
+rejection:             # odpowiedź „nie wiem” w demo (APP_SPEC FR-B1, FR-B2)
+  fallback_threshold: 0.5  # próg tymczasowy, gdy run nie ma calibration.json
+  target_accuracy: 0.9     # docelowa trafność odpowiedzi na zbiorze walidacyjnym
+  min_coverage: 0.5        # co najmniej tyle nagrań walidacyjnych ma dostać odpowiedź
+  min_threshold: 0.3       # najniższy próg brany pod uwagę w kalibracji

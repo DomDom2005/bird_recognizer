@@ -271,8 +271,8 @@ dokumentację i demo. Wyjątek: **dwa wbudowane checkpointy demo** (`artifacts/d
 3. **Szum etykiet** — brak filtra `status:identified` (API go odrzuca), `also` w tle, tylko jakość A/B.
 4. **Domena** — model uczył się na mikrofonach kierunkowych; **brak nagrań z telefonu**, więc
    nie wiadomo, jak działa w terenie.
-5. **12 gatunków, jeden kraj** — każde nagranie spoza listy zostanie przypisane do jednej z 12 klas
-   (próg pewności „nie wiem” jest dopiero planowany w aplikacji).
+5. **12 gatunków, jeden kraj** — model zna tylko 12 klas. Demo odpowiada „nie wiem”, gdy pewność jest poniżej
+   progu, ale obcy dźwięk z wysoką pewnością nadal dostanie nazwę jednego z 12 gatunków.
 6. **Budżet** — macierz liczona na 15 epokach; niektóre efekty (np. `aug full`) mogą wymagać więcej.
 7. **GPU** — mimo seeda może być niedeterministyczne; raportujemy urządzenie przy każdym runie.
 
