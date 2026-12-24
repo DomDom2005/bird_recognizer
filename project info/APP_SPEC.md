@@ -73,8 +73,8 @@ APP-4 (pakowanie) jest opcjonalne i dokłada ok. 2–3 dni.
 - **FR-B1 Próg pewności.** Predykcja ma próg (`threshold`); jeżeli maksymalne prawdopodobieństwo
   jest poniżej progu, aplikacja odpowiada **„nie rozpoznano / prawdopodobnie to nie jeden
   z 12 gatunków”**, a top-3 pokazuje tylko jako podpowiedź („najbliższe, ale niepewne”).
-- **FR-B2 Kalibracja progu.** Próg nie jest zgadywany: powstaje z `runs/<run>/eval_test/predictions.csv`
-  (pewność vs poprawność) i jest zapisywany w `runs/<run>/calibration.json` razem z krzywą
+- **FR-B2 Kalibracja progu.** Próg nie jest zgadywany: powstaje na **zbiorze walidacyjnym**
+  (pewność vs poprawność; nie na teście, żeby metryki testowe zostały nietknięte) i jest zapisywany w `runs/<run>/calibration.json` razem z krzywą
   `coverage vs accuracy` (ta sama krzywa co w `aggregate`).
 - **FR-B3 Widoczna niepewność.** UI pokazuje pewność i, przy odrzuceniu, wyjaśnia **dlaczego**
   („model jest uczony na 12 gatunkach; poza nimi wynik nie jest wiarygodny”).
@@ -134,12 +134,13 @@ Nowe pliki (tworzy aplikacja):
 | `cli.py` | komenda `app` (`--run`, `--threshold`, `--port`, `--smoke`) |
 | `tests/test_app.py`, `tests/test_app_calibration.py` | testy |
 
-**Kalibracja** (`app calibrate --run RUN --split test`): czyta
-`runs/<run>/eval_test/predictions.csv` (kolumny `confidence`, `truth`, `predicted`), liczy
-krzywą `coverage vs accuracy` i zapisuje `runs/<run>/calibration.json`:
-`{"thresholds": [...], "coverage": [...], "accuracy": [...], "default_threshold": X}`.
-`default_threshold` = najwyższy próg, przy którym accuracy na pokrytej części ≥ `target_accuracy`
-(domyślnie 0.9) **i** pokrycie ≥ `min_coverage` (domyślnie 0.5) — wartości w `configs/app.yaml`.
+**Kalibracja** (zaimplementowana jako `bird_recognizer calibrate --run RUN`, moduł
+`src/bird_recognizer/rejection.py`): liczy na zbiorze walidacyjnym krzywą `coverage vs accuracy`
+i zapisuje `runs/<run>/calibration.json` (`default_threshold`, `accuracy`, `coverage`, `curve`).
+`default_threshold` = **najniższy** próg, przy którym accuracy na pokrytej części ≥
+`target_accuracy` (domyślnie 0.9) **i** pokrycie ≥ `min_coverage` (domyślnie 0.5). Pierwotnie
+był tu próg najwyższy, ale on zawsze schodzi do minimalnego pokrycia i odrzuca poprawne
+odpowiedzi bez potrzeby. Wartości są w sekcji `rejection` w `configs/default.yaml`.
 
 ---
 
@@ -171,7 +172,7 @@ port: 7860
 | całe nagranie = cisza | komunikat „brak okien po bramkowaniu ciszy” | 3 |
 | plik dłuższy niż `max_seconds` | przycinamy z informacją w UI | 0 |
 | pewność < próg | „nie rozpoznano / możliwie spoza 12 gatunków” + top-3 jako podpowiedź | 0 |
-| brak `calibration.json` i `threshold: null` | ostrzeżenie + próg domyślny `0.0` (pokazuj top-3, oznacz niepewność) | 0 |
+| brak `calibration.json` i `threshold: null` | ostrzeżenie w UI + próg tymczasowy `rejection.fallback_threshold` (0.5) | 0 |
 
 ---
 
@@ -273,7 +274,7 @@ python -m bird_recognizer.cli app --run <RUN> --smoke
 `tests/test_app_calibration.py`.
 
 **Zadania**
-- [ ] `app calibrate --run RUN --split test` → `runs/<run>/calibration.json` (krzywa + `default_threshold`).
+- [ ] `calibrate --run RUN` (zbiór walidacyjny) → `runs/<run>/calibration.json` (krzywa + `default_threshold`).
 - [ ] `predict.classify()` zwraca flagę odrzucenia i najbliższe top-3 z etykietą niepewności.
 - [ ] UI: wynik albo „nie rozpoznano / możliwie spoza 12 gatunków".
 - [ ] testy: kalibracja na znanych liczbach; próg odrzuca niską pewność; `--threshold` nadpisuje.
@@ -281,7 +282,7 @@ python -m bird_recognizer.cli app --run <RUN> --smoke
 **Bramka**
 ```bash
 pytest -q --cov=bird_recognizer.app --cov-report=term-missing
-python -m bird_recognizer.cli app calibrate --run <RUN> --split test
+python -m bird_recognizer.cli calibrate --run <RUN>
 python -m bird_recognizer.cli app --run <RUN> --smoke
 ```
 

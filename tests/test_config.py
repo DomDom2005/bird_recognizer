@@ -188,3 +188,15 @@ def test_missing_key_is_config_error_with_exit_code_2() -> None:
 def test_missing_env_file_is_ignored(tmp_dir: Path) -> None:
     config = load_config(CONFIG_PATH, env_file=tmp_dir / "absent.env")
     assert config.species
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("fallback_threshold", 0.0), ("target_accuracy", 1.0), ("min_threshold", 0.97)],
+)
+def test_rejection_out_of_range_is_rejected(tmp_dir: Path, key: str, value: float) -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["rejection"][key] = value
+
+    with pytest.raises(ConfigError, match=f"rejection.{key}"):
+        _load(tmp_dir, mutate)

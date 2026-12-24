@@ -329,6 +329,19 @@ Wersja minimalna (etapy 1–8) domknięta; repo wypchnięte na GitHub (`main`).
 - **Jak wznowić:** `git log --oneline -5` → SPEC §15 (tabela 15.1, karta etapu 9 / APP-1)
   → ten dziennik (odstępstwa 48–52).
 
+## Odpowiedź „nie wiem” w demo (2026-12-24)
+
+- **Zrobione:** `rejection.py` (dobór progu na walidacji), komenda `calibrate`, `demo --threshold`,
+  odpowiedź „nie wiem” w UI, przeliczanie wyniku po zmianie modelu.
+- **Zmiany w APP_SPEC:** kalibracja na walidacji zamiast na teście; próg najniższy zamiast
+  najwyższego (najwyższy zawsze schodzi do minimalnego pokrycia); bez kalibracji próg 0,5, nie 0.
+- **Sprawdzone poza repo:** 50 dźwięków obcych (dwa identyczne; zwierzęta i ptaki spoza listy, próbki
+  z pakietu `tuxpaint-stamps-default`, głównie 1–7 s). Przy progu 0,5 „nie wiem” dostało 26/50 (CNN)
+  i 44/50 (CRNN), przy 0,7 odpowiednio 42/50 i 48/50. To kontrola działania, nie wynik badania:
+  progu do niej nie dobierano.
+- **Otwarte:** kalibracja na prawdziwych danych. W środowisku, w którym powstał kod, ich nie było,
+  więc nie wiadomo, ile poprawnych odpowiedzi odrzuca próg 0,5.
+
 ## Refleksja
 
 Sekcja dla człowieka — uzupełniana po zakończeniu projektu (SPEC §16 pkt 8).
