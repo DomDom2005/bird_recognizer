@@ -190,8 +190,10 @@ nagrania z metadanymi (`q`, `type`, `also`, `rmk`, liczba okien, udział odrzuco
 | `pretrained` | scratch / ImageNet | **0,644 / 0,698** |
 | `pool` | mean / attention | **0,707 / 0,716** |
 
-- **Najlepszy model całości:** CNN + okno 10 s — macro-F1 **0,736**, top-1 **0,772**,
-  top-3 **0,902**, val 0,721.
+- **Model wybrany według walidacji:** CRNN-GRU, okno 3 s — val **0,722**, test macro-F1 **0,707**,
+  top-1 0,739, top-3 0,912.
+- **Najwyższy wynik testowy:** CNN + okno 10 s — macro-F1 **0,736**, top-1 0,772, top-3 0,902, ale
+  val 0,721. Wybór według testu zawyżałby wynik, a różnica na walidacji (0,002) nie rozstrzyga.
 - **Rekurencja:** GRU +0,003 nad CNN (szum jednego seeda), LSTM −0,036 — brak podstaw do
   ogłoszenia przewagi RNN.
 - **Kontekst:** 10 s vs 3 s = +0,032; **transfer:** +0,054; **attention:** +0,009 (szum).
@@ -206,8 +208,8 @@ nagrania z metadanymi (`q`, `type`, `also`, `rmk`, liczba okien, udział odrzuco
 - **Dane i wyniki per gatunek:** [`gatunki-dane-i-wyniki.md`](gatunki-dane-i-wyniki.md)
   (ile nagrań, okien i minut ma każdy gatunek oraz F1/P/R per gatunek i rozrzut po runach).
 
-> **Prościej:** najlepiej wypada model bez RNN, ale z **dłuższym oknem** (10 s) i z wstępnym
-> uczeniem na ImageNet. RNN nie zaszkodził, ale nie pomógł bardziej niż losowość. Wynik 0,74
+> **Prościej:** na teście najwyżej jest model bez RNN z **dłuższym oknem** (10 s), a na walidacji
+> minimalnie wygrywa model z RNN. Jeden seed nie rozstrzyga, który jest lepszy. Wynik 0,74
 > oznacza „średnio dobra klasyfikacja 12 gatunków”; top-3 0,90 oznacza, że prawdziwy ptak
 > prawie zawsze jest w pierwszej trójce.
 
@@ -266,7 +268,8 @@ dokumentację i demo. Wyjątek: **dwa wbudowane checkpointy demo** (`artifacts/d
 
 ## 12. Ograniczenia (uczciwie)
 
-1. **Jeden seed** — różnice ±0,01 (RNN vs CNN, mean vs attention) nie są istotne; potrzebne 3 seeda.
+1. **Jeden seed** — różnice ±0,01 (RNN vs CNN, mean vs attention) nie są istotne; 3 seedy liczy
+   `bird_recognizer study` (kod gotowy, wyników jeszcze nie ma).
 2. **Małe klasy** — wróbel 4 nagrania testowe, szczygieł 6; macro-F1 jest przez to niestabilny.
 3. **Szum etykiet** — brak filtra `status:identified` (API go odrzuca), `also` w tle, tylko jakość A/B.
 4. **Domena** — model uczył się na mikrofonach kierunkowych; **brak nagrań z telefonu**, więc

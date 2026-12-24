@@ -13,6 +13,7 @@ właściciel projektu. Odhaczaj i dopisuj datę.
 | 6 | Decyzja o dostępie do GPU (Colab/Kaggle) na pełne ablacje | `[x]` | 2026-11-21 — lokalna RTX 5070 12 GB; zainstalowany `torch 2.15.0+cu132` (decyzja właściciela), pełne runy macierzy na GPU |
 | 7 | Odsłuch próbki pobranych nagrań (błędy etykiet, gatunki w tle) | `[ ]` | człowiek; `data/catalog.jsonl` ma `q`, `type`, `also`, `rmk` do przeglądu |
 | 8 | Wnioski w `docs/experiments.md` i „Refleksja” w dzienniku | `[ ]` | tabela gotowa (pełna macierz 13 runów; najlepszy okno 10 s, test macro-F1 0,736); wnioski i refleksję uzupełnia człowiek |
+| 8a | `data split --widen-train`, potem `study --epochs 15` | `[ ]` | wymaga `data/` i GPU; można przerywać; wynik w `docs/experiments-seeds.md` |
 | 9 | Decyzja o rozszerzeniach (D12, wieloetykietowość) | `[ ]` | po pierwszych pełnych wynikach |
 
 ## Uwagi środowiskowe

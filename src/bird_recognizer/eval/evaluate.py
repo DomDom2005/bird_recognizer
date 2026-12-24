@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import torch
 import yaml
@@ -27,6 +28,7 @@ from ..data.dataset import WindowDataset, build_window_index
 from ..data.spectrogram import mel_spectrogram
 from ..data.windows import iter_window_signals, plan_windows, valid_frames
 from ..errors import DataError, ModelError
+from ..models.mfcc_baseline import MFCCBaseline, features_from_refs
 from ..models_registry import build_model
 from ..train.loop import forward_logits, predict_probs
 from .aggregate import coverage_curve, vote_by_group
@@ -65,7 +67,7 @@ class RunBundle:
     run_id: str
     directory: Path
     config: Config
-    model: nn.Module
+    model: nn.Module | MFCCBaseline
     device: torch.device
     data_dir: Path
     model_name: str
@@ -133,8 +135,13 @@ def load_run(
     *,
     device: torch.device,
     runs_dir: Path | None = None,
+    allow_mfcc: bool = False,
 ) -> RunBundle:
-    """Load config snapshot, metrics and weights of one training run."""
+    """Load config snapshot, metrics and weights of one training run.
+
+    MFCC runs have no spectrogram model or calibrated confidence, so only callers that
+    handle them (``eval`` on val/test) opt in with ``allow_mfcc``.
+    """
     runs_dir = Path(runs_dir) if runs_dir is not None else Path(config.paths.runs_dir)
     directory = resolve_run_dir(runs_dir, run)
     metrics_path = directory / "metrics.json"
@@ -153,10 +160,12 @@ def load_run(
     run_config = _apply_snapshot(config, snapshot, data_dir)
     model_name = str(metrics.get("model") or "")
     if model_name == "mfcc":
-        raise ModelError(
-            "eval obsługuje runy neuronowe (cnn/crnn/transfer); "
-            "MFCC ma model.joblib i nie ma best.pt"
-        )
+        if not allow_mfcc:
+            raise ModelError(
+                "ta komenda obsługuje tylko runy neuronowe (cnn/crnn/transfer); "
+                "dla MFCC użyj `eval --split val|test`"
+            )
+        return _load_mfcc(directory, metrics, run_config, data_dir, device)
     checkpoint = directory / "best.pt"
     if not checkpoint.is_file():
         raise ModelError(f"{directory}: brak best.pt — run nie ma zapisanego modelu")
@@ -177,6 +186,29 @@ def load_run(
     )
 
 
+def _load_mfcc(
+    directory: Path,
+    metrics: dict[str, Any],
+    config: Config,
+    data_dir: Path,
+    device: torch.device,
+) -> RunBundle:
+    path = directory / "model.joblib"
+    if not path.is_file():
+        raise ModelError(f"{directory}: brak model.joblib — run nie ma zapisanego modelu")
+    kind = str(metrics.get("clf") or "svm")
+    return RunBundle(
+        run_id=directory.name,
+        directory=directory,
+        config=config,
+        model=MFCCBaseline(model=joblib.load(path), kind=kind),
+        device=device,
+        data_dir=data_dir,
+        model_name="mfcc",
+        options={"clf": kind},
+    )
+
+
 def species_names(config: Config) -> dict[int, str]:
     return {index: species.pl for index, species in enumerate(config.species)}
 
@@ -192,13 +224,19 @@ def split_recording_scores(bundle: RunBundle, split: str) -> RecordingScores:
         raise DataError(
             f"brak okien w podziale '{split}' w {bundle.data_dir} — sprawdź cache i splits.json"
         )
-    dataset = WindowDataset(refs, with_lengths=True)
-    probs = predict_probs(bundle.model, dataset, bundle.device)
-    groups = dataset.groups()
+    if isinstance(bundle.model, MFCCBaseline):
+        features, targets, groups = features_from_refs(bundle.config, bundle.data_dir, refs)
+        probs = bundle.model.class_scores(features, len(bundle.config.species))
+        window_truth = targets.tolist()
+    else:
+        dataset = WindowDataset(refs, with_lengths=True)
+        probs = predict_probs(bundle.model, dataset, bundle.device)
+        groups = dataset.groups()
+        window_truth = [int(label) for label in dataset.labels]
     order, matrix = aggregate_by_group(probs, groups)
     truth_map: dict[str, int] = {}
-    for label, group in zip(dataset.labels, groups, strict=True):
-        truth_map.setdefault(group, int(label))
+    for label, group in zip(window_truth, groups, strict=True):
+        truth_map.setdefault(group, label)
     truth = [truth_map[group] for group in order]
     return RecordingScores(
         order=order,
@@ -206,7 +244,7 @@ def split_recording_scores(bundle: RunBundle, split: str) -> RecordingScores:
         truth=truth,
         window_scores=probs,
         window_groups=groups,
-        window_truth=[int(label) for label in dataset.labels],
+        window_truth=window_truth,
     )
 
 
@@ -332,7 +370,10 @@ def _window_metrics(
 
 def evaluate_split(bundle: RunBundle, split: str) -> dict[str, Any]:
     """Evaluate ``val``/``test``/``own``; writes ``runs/<run>/eval_<split>/``."""
+    is_svm = isinstance(bundle.model, MFCCBaseline) and bundle.model.kind == "svm"
     if split == "own":
+        if isinstance(bundle.model, MFCCBaseline):
+            raise ModelError("zbiór własny ocenia tylko modele neuronowe, nie MFCC")
         scores = own_recording_scores(bundle)
         if scores is None:
             raise DataError(
@@ -369,7 +410,8 @@ def evaluate_split(bundle: RunBundle, split: str) -> dict[str, Any]:
         "recording": {**mean_metrics, "aggregation": "mean"},
         "vote": vote_metrics,
         "window": _window_metrics(scores.window_truth, scores.window_scores, labels=labels),
-        "coverage": coverage_curve(scores.truth, scores.scores),
+        # SVM returns decision values, so confidence thresholds have no meaning for it.
+        "coverage": [] if is_svm else coverage_curve(scores.truth, scores.scores),
     }
     out_dir = bundle.directory / f"eval_{split}"
     _write_outputs(

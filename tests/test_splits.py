@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bird_recognizer.cli import main
 from bird_recognizer.data.splits import (
     SPLIT_NAMES,
     SplitPlan,
@@ -18,6 +19,7 @@ from bird_recognizer.data.splits import (
     make_split,
     save_splits,
     splits_path,
+    widen_train,
 )
 from bird_recognizer.errors import DataError
 from bird_recognizer.xc.catalog import load_catalog
@@ -228,3 +230,100 @@ def test_script_returns_two_for_leaking_split(tmp_dir: Path) -> None:
 
 def test_script_returns_one_for_missing_input(tmp_dir: Path) -> None:
     assert _script_module().main(["--data-dir", str(tmp_dir / "brak")]) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Wider train: recordists move from val to train, test stays the same
+# --------------------------------------------------------------------------- #
+def _uneven_entries() -> list[dict]:
+    """Three prolific recordists plus many small ones, like the real catalog."""
+    items = []
+    sizes = [("duzy-0", 90), ("duzy-1", 80), ("duzy-2", 70)]
+    sizes += [(f"maly-{number:02d}", 1 + number % 7) for number in range(40)]
+    for recordist, size in sizes:
+        for _ in range(size):
+            number = len(items)
+            items.append(
+                entry(
+                    f"XC{number:04d}",
+                    species_pl=("kos", "bogatka", "rudzik")[number % 3],
+                    recordist=recordist,
+                )
+            )
+    return items
+
+
+def _recordists(items: list[dict], ids: list[str]) -> set[str]:
+    return {item["rec"] for item in items if item["id"] in set(ids)}
+
+
+def test_widen_train_adds_recordists_and_keeps_test() -> None:
+    items = _uneven_entries()
+    before = make_split(items)
+    after = widen_train(items, before)
+    assert after.splits["test"] == before.splits["test"]
+    assert set(before.splits["train"]) < set(after.splits["train"])
+    assert sorted(after.splits["train"] + after.splits["val"]) == sorted(
+        before.splits["train"] + before.splits["val"]
+    )
+    gained = _recordists(items, after.splits["train"]) - _recordists(items, before.splits["train"])
+    val_before = _recordists(items, before.splits["val"])
+    assert len(val_before) // 3 <= len(gained) <= (len(val_before) + 1) // 2
+    assert check_leakage(items, after) == []
+    for name in SPLIT_NAMES:
+        assert after.counts[name]["recordings"] == len(after.splits[name])
+        assert after.counts[name]["groups"] == len(_recordists(items, after.splits[name]))
+    kept = [item["species_pl"] for item in items if item["id"] in set(after.splits["val"])]
+    assert min(kept.count(name) for name in ("kos", "bogatka", "rudzik")) >= 5
+    assert widen_train(items, before).splits == after.splits, "wynik musi być powtarzalny"
+
+
+def test_widen_train_moves_recordists_sharing_a_file_together() -> None:
+    items = _uneven_entries()
+    before = make_split(items)
+    val_recordists = sorted(_recordists(items, before.splits["val"]))
+    for first, second in zip(val_recordists[::2], val_recordists[1::2], strict=False):
+        for name in (first, second):
+            next(item for item in items if item["rec"] == name)["sha256_audio"] = f"{first:0<64}"
+    after = widen_train(items, before)
+    assert after.version == 2
+    assert check_leakage(items, after) == []
+
+
+def test_widen_train_refuses_second_pass_tiny_val_and_leaks() -> None:
+    items = _uneven_entries()
+    before = make_split(items)
+    with pytest.raises(DataError, match="już poszerzony"):
+        widen_train(items, widen_train(items, before))
+    with pytest.raises(DataError, match="za mała"):
+        widen_train(items, before, min_val_per_species=1000)
+    leaking = SplitPlan(splits={**before.splits, "test": before.splits["val"][:1]})
+    with pytest.raises(DataError, match="błędy"):
+        widen_train(items, leaking)
+
+
+def test_split_version_follows_the_assignment_not_the_timestamp(tmp_dir: Path) -> None:
+    items = _uneven_entries()
+    before = make_split(items)
+    path = splits_path(tmp_dir)
+    save_splits(path, before)
+    assert load_splits(path).split_version == before.split_version
+    after = widen_train(items, before)
+    save_splits(path, after)
+    assert load_splits(path).split_version == after.split_version != before.split_version
+    assert load_splits(path).strategy["widened_from"] == before.split_version
+
+
+def test_cli_widen_train_keeps_the_previous_split(tmp_dir: Path) -> None:
+    items = _uneven_entries()
+    write_catalog(tmp_dir / "catalog.jsonl", items)
+    base = ["--env-file", str(tmp_dir / "brak.env"), "--data-dir", str(tmp_dir), "data", "split"]
+    assert main(base) == 0
+    before = load_splits(splits_path(tmp_dir))
+    assert main([*base, "--widen-train"]) == 0
+    after = load_splits(splits_path(tmp_dir))
+    assert after.splits["test"] == before.splits["test"]
+    backup = tmp_dir / f"splits-{before.split_version}.json"
+    assert load_splits(backup).splits == before.splits
+    assert main([*base, "--widen-train"]) == 3
+    assert load_splits(splits_path(tmp_dir)).splits == after.splits

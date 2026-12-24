@@ -224,13 +224,14 @@ mylących i zbioru własnego — z plików `eval_test`/`eval_own`. Dlatego nie e
 dekodowania; **0 w teście**), 131 900 okien, 6,06 GB cache, 12 gatunków, 4 pary mylące.
 Sprzęt: RTX 5070 12 GB, `torch 2.15.0+cu132`; pełna epoka CNN na całym zbiorze ≈ 130 s.
 
-**Najlepszy wynik:** CNN z oknem **10 s** — test macro-F1 **0,736** (top-3 0,902). Pełna tabela
+**Wynik:** według walidacji wygrywa CRNN-GRU (test macro-F1 **0,707**); najwyższy test ma CNN
+z oknem **10 s** (**0,736**), ale test nie służy do wyboru modelu. Pełna tabela
 pięciu grup jest w `docs/experiments.md`, a sekcje „Wnioski” i zbiór własny zostają dla człowieka.
 Macierz to **jeden seed** — różnice ±0,01 nie są rozstrzygające bez powtórzeń.
 
 **Co się teraz dzieje:** macierz jest domknięta — 13 runów na pełnym zbiorze, `docs/experiments.md`
 zawiera prawdziwe wyniki (nie smoke). Otwarte pozostają tylko rzeczy ludzi: zbiór własny nagrań,
-wnioski w raporcie i ewentualne powtórzenia na 3 seedach. Opcjonalnie można zacząć aplikację
+wnioski w raporcie i uruchomienie `bird_recognizer study` (3 seedy, MFCC, szerszy train). Opcjonalnie można zacząć aplikację
 (`project info/APP_SPEC.md`, etapy APP-1…APP-5).
 
 ## 8. Co jest wynikiem, a co tylko testem (bardzo ważne)

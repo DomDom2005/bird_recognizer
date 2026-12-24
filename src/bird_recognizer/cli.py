@@ -16,6 +16,7 @@ import numpy as np
 import torch
 
 from . import ablation
+from . import study as study_module
 from .config import DEFAULT_CONFIG_PATH, Config, TrainingConfig, get_api_key, load_config
 from .data.dataset import (
     WindowDataset,
@@ -24,7 +25,15 @@ from .data.dataset import (
     list_cache,
     verify_cache,
 )
-from .data.splits import load_splits, make_and_save, splits_path
+from .data.splits import (
+    check_leakage,
+    load_splits,
+    make_and_save,
+    recordings_of_top_recordists,
+    recordist_counts,
+    splits_path,
+    widen_and_save,
+)
 from .errors import AppError, DataError, ModelError
 from .eval import error_analysis as error_analysis_module
 from .eval import evaluate as evaluate_module
@@ -98,7 +107,13 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("--retry-failed", action="store_true")
 
     split = data_sub.add_parser("split", help="podział train/val/test")
-    split.add_argument("--force", action="store_true", help="nadpisz istniejący podział")
+    split_mode = split.add_mutually_exclusive_group()
+    split_mode.add_argument("--force", action="store_true", help="nadpisz istniejący podział")
+    split_mode.add_argument(
+        "--widen-train",
+        action="store_true",
+        help="przenieś ok. połowę nagrywających z val do train; test bez zmian",
+    )
 
     prep = sub.add_parser("prep", help="preprocessing: cache spektrogramów")
     prep_sub = prep.add_subparsers(dest="prep_command", required=True)
@@ -181,6 +196,32 @@ def build_parser() -> argparse.ArgumentParser:
     ablate.add_argument("--group", choices=list(ablation.GROUPS), required=True)
     ablate.add_argument("--epochs", type=int, default=None, help="nadpisz budżet epok")
     ablate.add_argument(
+        "--smoke",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="szybki przebieg na podzbiorze (także po podkomendzie)",
+    )
+
+    study = sub.add_parser(
+        "study", help="macierz na kilku seedach: wznawialna, wybór modelu według walidacji"
+    )
+    study.add_argument("--seeds", type=int, nargs="+", default=list(study_module.DEFAULT_SEEDS))
+    study.add_argument(
+        "--groups",
+        nargs="+",
+        choices=list(ablation.GROUPS),
+        default=list(ablation.GROUPS),
+        help="domyślnie wszystkie; wspólne konfiguracje liczone są raz",
+    )
+    study.add_argument("--epochs", type=int, default=None, help="nadpisz budżet epok")
+    study.add_argument("--plan", action="store_true", help="tylko pokaż, co zostało do policzenia")
+    study.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="plik Markdown (domyślnie docs/experiments-seeds.md, dla --smoke w runs/)",
+    )
+    study.add_argument(
         "--smoke",
         action="store_true",
         default=argparse.SUPPRESS,
@@ -340,7 +381,16 @@ def _cmd_cache(config: Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_split(config: Config, args: argparse.Namespace) -> int:
-    plan = make_and_save(config.paths.data_dir, seed=config.seed, force=args.force)
+    if args.widen_train:
+        before, plan, backup = widen_and_save(config.paths.data_dir)
+        moved = plan.strategy["moved_val_to_train"]
+        print(
+            f"Podział {before.split_version} -> {plan.split_version}: z val do train "
+            f"{moved['groups']} nagrywających, {moved['recordings']} nagrań; test bez zmian"
+        )
+        print(f"Poprzedni podział: {backup}")
+    else:
+        plan = make_and_save(config.paths.data_dir, seed=config.seed, force=args.force)
     for name in ("train", "val", "test"):
         counts = plan.counts.get(name, {})
         print(
@@ -371,14 +421,20 @@ def _require_plan(data_dir: Path):
 
 
 def _split_refs(
-    config: Config, data_dir: Path, limit: int | None
+    config: Config, data_dir: Path, limit: int | None, train_recordists: int | None = None
 ) -> dict[str, list]:
-    return {
+    refs = {
         split: build_window_index(
             config, data_dir, split=split, limit_per_species=limit
         )
         for split in ("train", "val", "test")
     }
+    if train_recordists is not None:
+        allowed = recordings_of_top_recordists(
+            data_dir, _require_plan(data_dir).splits["train"], train_recordists
+        )
+        refs["train"] = [ref for ref in refs["train"] if ref.recording_id in allowed]
+    return refs
 
 
 def _round_optional(value: float | None, digits: int = 6) -> float | None:
@@ -456,11 +512,34 @@ def _model_metrics(
     }
 
 
-def _cmd_train_mfcc(config: Config, args: argparse.Namespace) -> int:
-    data_dir = config.paths.data_dir
-    _require_plan(data_dir)
-    limit = SMOKE_LIMIT_PER_SPECIES if args.smoke else None
-    refs = _split_refs(config, data_dir, limit)
+@dataclass
+class TrainedRun:
+    """Outcome of one training run, enough for CLI printing and ablation records."""
+
+    run: Run
+    parameters: int
+    epochs_run: int
+    duration_s: float
+    val_metrics: dict[str, float]
+    test_metrics: dict[str, float] | None
+
+
+def run_mfcc(
+    config: Config,
+    data_dir: Path,
+    *,
+    clf: str,
+    tag: str = "",
+    notes: str = "",
+    smoke: bool = False,
+    limit_per_species: int | None = None,
+    extra_metrics: dict[str, object] | None = None,
+) -> TrainedRun:
+    """Fit one MFCC baseline end-to-end and write its run directory (FR-5)."""
+    split_version = _require_plan(data_dir).split_version
+    # MFCC features are never augmented; the snapshot must say so.
+    config = replace(config, augment=replace(config.augment, preset="none"))
+    refs = _split_refs(config, data_dir, limit_per_species)
     if not refs["train"] or not refs["val"]:
         raise DataError(
             "brak okien w train/val — uruchom `bird_recognizer prep cache`"
@@ -469,17 +548,17 @@ def _cmd_train_mfcc(config: Config, args: argparse.Namespace) -> int:
     x_train, y_train, _ = features_from_refs(config, data_dir, refs["train"])
     x_val, y_val, groups_val = features_from_refs(config, data_dir, refs["val"])
     x_test, y_test, groups_test = features_from_refs(config, data_dir, refs["test"])
-    if x_train.shape[0] > MAX_SVM_TRAIN_WINDOWS and args.clf == "svm":
+    if x_train.shape[0] > MAX_SVM_TRAIN_WINDOWS and clf == "svm":
         rng = np.random.default_rng(config.seed)
         keep = rng.choice(x_train.shape[0], MAX_SVM_TRAIN_WINDOWS, replace=False)
         x_train, y_train = x_train[keep], y_train[keep]
         LOGGER.warning("SVM: ograniczam zbiór treningowy do %s okien", MAX_SVM_TRAIN_WINDOWS)
 
     started = time.perf_counter()
-    model = MFCCBaseline.fit(x_train, y_train, kind=args.clf, seed=config.seed)
+    model = MFCCBaseline.fit(x_train, y_train, kind=clf, seed=config.seed)
     duration = time.perf_counter() - started
 
-    run = Run.create(config, model="mfcc", tag=args.clf, device="cpu")
+    run = Run.create(config, model="mfcc", tag=tag or clf, device="cpu")
     joblib.dump(model.model, run.path("model.joblib"))
     val_metrics = _summarise_predictions(
         model.scores(x_val), model.classes_, y_val, groups_val
@@ -494,13 +573,17 @@ def _cmd_train_mfcc(config: Config, args: argparse.Namespace) -> int:
     run.save_metrics(
         {
             "model": "mfcc",
-            "clf": args.clf,
+            "clf": clf,
+            "device": "cpu",
             "duration_s": round(duration, 2),
             "n_train_windows": int(x_train.shape[0]),
             "n_classes_seen": int(len(model.classes_)),
             "val": val_metrics,
             "test": test_metrics,
-            "smoke": bool(args.smoke),
+            "data_dir": str(data_dir),
+            "split_version": split_version,
+            "smoke": bool(smoke),
+            **(extra_metrics or {}),
         }
     )
     row = base_index_row(
@@ -508,7 +591,8 @@ def _cmd_train_mfcc(config: Config, args: argparse.Namespace) -> int:
         config,
         pretrained="",
         aug="none",
-        n_train=len(refs["train"]),
+        split_version=split_version,
+        n_train=int(x_train.shape[0]),
         n_val=len(refs["val"]),
         n_test=len(refs["test"]),
         val_macro_f1=val_metrics["recording_macro_f1"],
@@ -520,24 +604,29 @@ def _cmd_train_mfcc(config: Config, args: argparse.Namespace) -> int:
             else ""
         ),
         duration_s=round(duration, 2),
-        notes=f"clf={args.clf}" + ("; smoke" if args.smoke else ""),
+        notes="; ".join(part for part in (notes, f"clf={clf}", "smoke" if smoke else "") if part),
     )
     run.append_index(row)
-    print(
-        f"MFCC/{args.clf}: run={run.run_id} "
-        f"(|train|={x_train.shape[0]} okien, {duration:.1f} s)"
+    return TrainedRun(
+        run=run,
+        parameters=0,
+        epochs_run=0,
+        duration_s=duration,
+        val_metrics=val_metrics,
+        test_metrics=test_metrics,
     )
-    print(
-        f"  val: recording macro-F1={_fmt(val_metrics['recording_macro_f1'])} "
-        f"top1={_fmt(val_metrics['recording_top1'])} "
-        f"top3={_fmt(val_metrics['recording_top3'])}"
+
+
+def _cmd_train_mfcc(config: Config, args: argparse.Namespace) -> int:
+    result = run_mfcc(
+        config,
+        config.paths.data_dir,
+        clf=args.clf,
+        smoke=bool(args.smoke),
+        limit_per_species=SMOKE_LIMIT_PER_SPECIES if args.smoke else None,
     )
-    if test_metrics:
-        print(
-            f"  test: recording macro-F1={_fmt(test_metrics['recording_macro_f1'])} "
-            f"top1={_fmt(test_metrics['recording_top1'])} "
-            f"top3={_fmt(test_metrics['recording_top3'])}"
-        )
+    print(f"MFCC/{args.clf}: run={result.run.run_id} ({result.duration_s:.1f} s)")
+    _print_scores(result)
     return 0
 
 
@@ -558,18 +647,6 @@ def _neural_training(
     return training
 
 
-@dataclass
-class NeuralRun:
-    """Outcome of one training run, enough for CLI printing and ablation records."""
-
-    run: Run
-    parameters: int
-    epochs_run: int
-    duration_s: float
-    val_metrics: dict[str, float]
-    test_metrics: dict[str, float] | None
-
-
 def run_neural(
     config: Config,
     data_dir: Path,
@@ -582,10 +659,12 @@ def run_neural(
     notes: str = "",
     smoke: bool = False,
     limit_per_species: int | None = None,
-) -> NeuralRun:
+    train_recordists: int | None = None,
+    extra_metrics: dict[str, object] | None = None,
+) -> TrainedRun:
     """Train one registered model end-to-end and write its run directory (FR-9)."""
-    _require_plan(data_dir)
-    refs = _split_refs(config, data_dir, limit_per_species)
+    split_version = _require_plan(data_dir).split_version
+    refs = _split_refs(config, data_dir, limit_per_species, train_recordists)
     if not refs["train"] or not refs["val"]:
         raise DataError(
             "brak okien w train/val — uruchom `bird_recognizer prep cache`"
@@ -629,9 +708,13 @@ def run_neural(
             "val": val_metrics,
             "test": test_metrics,
             "duration_s": round(duration, 2),
+            "device": str(device),
             "data_dir": str(data_dir),
+            "split_version": split_version,
+            "train_recordists": train_recordists,
             "limit_per_species": limit_per_species,
             "smoke": bool(smoke),
+            **(extra_metrics or {}),
         }
     )
     row = base_index_row(
@@ -640,6 +723,7 @@ def run_neural(
         pretrained="imagenet" if (options or {}).get("pretrained") else "none",
         pool=str((options or {}).get("pool", "")),
         aug=run_config.augment.preset,
+        split_version=split_version,
         n_train=len(refs["train"]),
         n_val=len(refs["val"]),
         n_test=len(refs["test"]),
@@ -655,7 +739,7 @@ def run_neural(
         notes="; ".join(part for part in (notes, "smoke" if smoke else "") if part),
     )
     run.append_index(row)
-    return NeuralRun(
+    return TrainedRun(
         run=run,
         parameters=result.parameters,
         epochs_run=len(result.history),
@@ -665,22 +749,22 @@ def run_neural(
     )
 
 
-def _print_run(label: str, result: NeuralRun, device: torch.device) -> None:
+def _print_scores(result: TrainedRun) -> None:
+    for name, metrics in (("val", result.val_metrics), ("test", result.test_metrics)):
+        if metrics:
+            print(
+                f"  {name}: recording macro-F1={_fmt(metrics['recording_macro_f1'])} "
+                f"top1={_fmt(metrics['recording_top1'])} "
+                f"top3={_fmt(metrics['recording_top3'])}"
+            )
+
+
+def _print_run(label: str, result: TrainedRun, device: torch.device) -> None:
     print(
         f"{label}: run={result.run.run_id} ({result.parameters} parametrów, "
         f"{result.epochs_run} epok, {result.duration_s:.1f} s, device={device})"
     )
-    print(
-        f"  val: recording macro-F1={_fmt(result.val_metrics['recording_macro_f1'])} "
-        f"top1={_fmt(result.val_metrics['recording_top1'])} "
-        f"top3={_fmt(result.val_metrics['recording_top3'])}"
-    )
-    if result.test_metrics:
-        print(
-            f"  test: recording macro-F1={_fmt(result.test_metrics['recording_macro_f1'])} "
-            f"top1={_fmt(result.test_metrics['recording_top1'])} "
-            f"top3={_fmt(result.test_metrics['recording_top3'])}"
-        )
+    _print_scores(result)
 
 
 def _cmd_train_neural(
@@ -767,35 +851,73 @@ def _row_float(row: dict[str, str], key: str) -> float | None:
         return None
 
 
+def _run_variant(
+    config: Config,
+    variant: ablation.Variant,
+    *,
+    data_dir: Path,
+    device: torch.device,
+    training: TrainingConfig,
+    tag: str,
+    notes: str,
+    smoke: bool,
+    extra_metrics: dict[str, object] | None = None,
+) -> TrainedRun:
+    """Train one matrix variant, classical or neural, with the shared settings."""
+    run_config = ablation.config_for_variant(config, variant)
+    limit = SMOKE_LIMIT_PER_SPECIES if smoke else None
+    if variant.model == "mfcc":
+        return run_mfcc(
+            run_config,
+            data_dir,
+            clf=str(variant.options["clf"]),
+            tag=tag,
+            notes=notes,
+            smoke=smoke,
+            limit_per_species=limit,
+            extra_metrics=extra_metrics,
+        )
+    return run_neural(
+        run_config,
+        data_dir,
+        device=device,
+        model_name=variant.model,
+        tag=tag,
+        options=variant.options,
+        training=training,
+        notes=notes,
+        smoke=smoke,
+        limit_per_species=limit,
+        train_recordists=variant.train_recordists,
+        extra_metrics=extra_metrics,
+    )
+
+
 def _cmd_ablate(config: Config, args: argparse.Namespace) -> int:
     """Run one ablation group: reference + variants, each as a separate run (FR-11)."""
     group = args.group
     ablation.validate_groups()
     device = _resolve_device(args)
     training = _ablation_training(config, args)
-    limit = SMOKE_LIMIT_PER_SPECIES if args.smoke else None
     base_dir = config.paths.data_dir
     records: list[dict[str, object]] = []
     window_dirs: dict[str, str] = {}
     print(f"Ablacja [{group}]: {ablation.GROUP_TITLES[group]}")
     for variant in ablation.GROUPS[group]:
-        run_config = ablation.config_for_variant(config, variant)
         data_dir = base_dir
         try:
             if variant.window_s != config.audio.window_s:
                 data_dir = ablation.ensure_window_cache(config, variant.window_s, base_dir)
                 window_dirs[f"{variant.window_s:g}s"] = str(data_dir)
-            result = run_neural(
-                run_config,
-                data_dir,
+            result = _run_variant(
+                config,
+                variant,
+                data_dir=data_dir,
                 device=device,
-                model_name=variant.model,
-                tag=ablation.variant_tag(group, variant),
-                options=variant.options,
                 training=training,
+                tag=ablation.variant_tag(group, variant),
                 notes=f"{group}:{variant.label}",
                 smoke=bool(args.smoke),
-                limit_per_species=limit,
             )
         except (DataError, ModelError) as exc:
             records.append(
@@ -834,6 +956,130 @@ def _cmd_ablate(config: Config, args: argparse.Namespace) -> int:
     finished = sum(1 for record in records if record["status"] == "ok")
     print(f"Ablacja {group}: {finished}/{len(records)} runów; definicja -> {path}")
     return 0 if finished else 3
+
+
+def _study_groups(config: Config, groups: list[str], train_ids: list[str]) -> list[str]:
+    """Drop ``recordists`` when the training split is too narrow to compare anything."""
+    limits = [variant.train_recordists or 0 for variant in ablation.GROUPS["recordists"]]
+    available = len(recordist_counts(config.paths.data_dir, train_ids))
+    if "recordists" in groups and available <= max(limits):
+        print(
+            f"UWAGA: train ma tylko {available} nagrywających — pomijam grupę `recordists`. "
+            "Najpierw uruchom `bird_recognizer data split --widen-train`."
+        )
+        return [group for group in groups if group != "recordists"]
+    return groups
+
+
+def _cmd_study(config: Config, args: argparse.Namespace) -> int:
+    """Every unique configuration on every seed; finished runs are never repeated."""
+    ablation.validate_groups()
+    base_dir = config.paths.data_dir
+    plan = _require_plan(base_dir)
+    problems = check_leakage(load_catalog(catalog_path(base_dir)), plan)
+    if problems:
+        raise DataError(f"podział przecieka ({len(problems)}), np.: {problems[0]}")
+    groups = _study_groups(config, list(dict.fromkeys(args.groups)), plan.splits["train"])
+    configs = study_module.unique_configs(groups)
+    if not configs:
+        raise DataError("brak konfiguracji do policzenia")
+    seeds = list(dict.fromkeys(args.seeds))
+    smoke = bool(args.smoke)
+    training = _ablation_training(config, args)
+    device = _resolve_device(args)
+
+    # One seed at a time: an interrupted study still leaves complete seeds behind.
+    jobs = [
+        (
+            seed,
+            item,
+            study_module.study_key(
+                replace(config, seed=seed),
+                item.variant,
+                training=training,
+                split_version=plan.split_version,
+                limit_per_species=SMOKE_LIMIT_PER_SPECIES if smoke else None,
+            ),
+        )
+        for seed in seeds
+        for item in configs
+    ]
+    done = study_module.finished_runs(config.paths.runs_dir)
+    missing = sum(key not in done for _seed, _item, key in jobs)
+    print(
+        f"Studium: {len(configs)} konfiguracji x {len(seeds)} seedy = {len(jobs)} runów, "
+        f"do policzenia {missing}; podział {plan.split_version}, epoki {training.epochs}, "
+        f"device={device}"
+    )
+    if args.plan:
+        for seed, item, key in jobs:
+            print(f"  [{'gotowy' if key in done else 'brak'}] seed {seed}: {item.label}")
+        return 0
+
+    results: dict[str, list[study_module.SeedResult]] = {item.label: [] for item in configs}
+    failures: list[str] = []
+    for number, (seed, item, key) in enumerate(jobs, start=1):
+        variant = item.variant
+        seeded = replace(config, seed=seed)
+        print(f"[{number}/{len(jobs)}] seed {seed}: {item.label}")
+        try:
+            data_dir = base_dir
+            if variant.window_s != config.audio.window_s:
+                data_dir = ablation.ensure_window_cache(config, variant.window_s, base_dir)
+            if key not in done:
+                trained = _run_variant(
+                    seeded,
+                    variant,
+                    data_dir=data_dir,
+                    device=device,
+                    training=training,
+                    tag=item.members[0],
+                    notes=", ".join(item.members),
+                    smoke=smoke,
+                    extra_metrics={"study_key": key},
+                )
+                done[key] = trained.run.directory
+            run_dir = done[key]
+            if not (run_dir / "eval_test" / "metrics.json").is_file():
+                bundle = evaluate_module.load_run(
+                    seeded, run_dir, device=device, allow_mfcc=True
+                )
+                evaluate_module.evaluate_split(bundle, "test")
+            result = study_module.read_result(run_dir, seed)
+        except (AppError, OSError, RuntimeError) as exc:
+            LOGGER.debug("run nieudany", exc_info=True)
+            failures.append(f"seed {seed}, {item.label}: {str(exc).splitlines()[0]}")
+            print(f"  UWAGA: nieudany — {failures[-1]}")
+            continue
+        results[item.label].append(result)
+        print(f"  {result.run_id}: val={_fmt(result.val_f1)} test={_fmt(result.test_f1)}")
+
+    summaries = [
+        study_module.ConfigSummary(item, tuple(results[item.label])) for item in configs
+    ]
+    text = study_module.render_study(
+        summaries,
+        groups=groups,
+        seeds=seeds,
+        split_version=plan.split_version,
+        split_counts=plan.counts,
+        epochs=training.epochs,
+        species=[species.pl for species in config.species],
+        failures=failures,
+        smoke=smoke,
+    )
+    default = config.paths.runs_dir / "study-smoke.md" if smoke else Path(
+        "docs/experiments-seeds.md"
+    )
+    path = study_module.write_study(args.out or default, text)
+    print(f"Raport: {path}")
+    best = study_module.ranked(summaries, seeds)
+    if best:
+        print(f"Wybór według walidacji: {best[0].config.label}")
+    if failures:
+        print(f"Nieudane runy: {len(failures)} — ta sama komenda policzy tylko brakujące.")
+        return 4
+    return 0
 
 
 def _species_pairs(config: Config) -> dict[str, tuple[str, str]]:
@@ -877,7 +1123,7 @@ def _cmd_report(config: Config, args: argparse.Namespace) -> int:
 def _cmd_eval(config: Config, args: argparse.Namespace) -> int:
     """Window and recording metrics for a saved run (FR-10)."""
     device = _resolve_device(args)
-    bundle = evaluate_module.load_run(config, args.run, device=device)
+    bundle = evaluate_module.load_run(config, args.run, device=device, allow_mfcc=True)
     payload = evaluate_module.evaluate_split(bundle, args.split)
     recording = payload["recording"]
     vote = payload["vote"]
@@ -1077,6 +1323,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _cmd_cache(config, args)
             if args.command == "ablate":
                 return _cmd_ablate(config, args)
+            if args.command == "study":
+                return _cmd_study(config, args)
             if args.command == "report":
                 return _cmd_report(config, args)
             if args.command == "eval":

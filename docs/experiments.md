@@ -22,6 +22,8 @@
 
 Legenda: `Δ test vs ref` to różnica test macro-F1 (na poziomie nagrania) względem runu referencyjnego `20261121-172521-cnn-rnn-cnn-s42`. `n/d` = pole niedostępne (np. top-3 przy mniej niż 3 klasach). Wiersze z `smoke` w uwagach są przebiegami technicznymi na 2 nagraniach na gatunek — nie są wynikami badania; dotyczy to także sekcji 3–4, bo korzystają z tych samych runów (`eval_test`/`eval_own`).
 
+**Wybór według walidacji:** `20261121-180015-crnn-rnn-crnn-gru-s42` (val 0.722, test 0.707). Najwyższy wynik testowy w tabeli nie jest kryterium wyboru, bo zawyżałby wynik.
+
 ## 2. Runy i seedy
 
 - `20261121-172521-cnn-rnn-cnn-s42` — seed 42, cuda, git 04d94912, uwagi: rnn:cnn
