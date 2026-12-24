@@ -15,7 +15,7 @@ import joblib
 import numpy as np
 import torch
 
-from . import ablation
+from . import ablation, embeddings_cli
 from .config import DEFAULT_CONFIG_PATH, Config, TrainingConfig, get_api_key, load_config
 from .data.dataset import (
     WindowDataset,
@@ -186,6 +186,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         help="szybki przebieg na podzbiorze (także po podkomendzie)",
     )
+
+    embeddings_cli.add_parser(sub)
 
     report = sub.add_parser("report", help="tabela wyników z runs/index.csv")
     report.add_argument(
@@ -1077,6 +1079,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _cmd_cache(config, args)
             if args.command == "ablate":
                 return _cmd_ablate(config, args)
+            if args.command == "embeddings":
+                return embeddings_cli.run_command(config, args)
             if args.command == "report":
                 return _cmd_report(config, args)
             if args.command == "eval":
