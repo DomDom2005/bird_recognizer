@@ -34,6 +34,7 @@ from .eval.report import select_rows, write_report
 from .logging_setup import configure_console, setup_logging
 from .models.mfcc_baseline import MFCCBaseline, features_from_refs
 from .models_registry import build_model
+from .rejection import calibrate_run, resolve_threshold
 from .train.loop import set_seed, train_model
 from .train.runner import Run, base_index_row, load_index
 from .xc.catalog import build_catalog, catalog_path, load_catalog
@@ -215,13 +216,28 @@ def build_parser() -> argparse.ArgumentParser:
     errors.add_argument("--split", choices=["val", "test"], default="test")
     errors.add_argument("--top", type=int, default=10, help="ile par pomyłek pokazać")
 
-    demo = sub.add_parser("demo", help="demo Gradio: plik → top-3 gatunki")
+    calibrate = sub.add_parser(
+        "calibrate", help="dobierz na walidacji próg odpowiedzi „nie wiem”"
+    )
+    calibrate.add_argument(
+        "--run",
+        default=None,
+        help="run_id albo ścieżka katalogu runu (domyślnie oba wbudowane modele demo)",
+    )
+
+    demo = sub.add_parser("demo", help="demo Gradio: plik → top-3 gatunki albo „nie wiem”")
     demo.add_argument(
         "--run",
         default=None,
         help="run_id albo ścieżka katalogu runu (domyślnie wbudowany artifacts/demo-model)",
     )
     demo.add_argument("--port", type=int, default=7860)
+    demo.add_argument(
+        "--threshold",
+        type=float,
+        default=None,
+        help="próg pewności 0-1 zamiast progu z kalibracji (0 wyłącza „nie wiem”)",
+    )
     demo.add_argument(
         "--smoke",
         action="store_true",
@@ -1006,6 +1022,26 @@ def _cmd_error_analysis(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_calibrate(config: Config, args: argparse.Namespace) -> int:
+    """Choose the "nie wiem" threshold on the validation split (APP_SPEC FR-B2)."""
+    device = _resolve_device(args)
+    for run in [args.run] if args.run else _bundled_demo_paths():
+        bundle = evaluate_module.load_run(config, run, device=device)
+        result, path = calibrate_run(bundle)
+        print(f"Kalibracja {bundle.run_id} / {result['split']}: nagrania={result['n']}")
+        print(
+            f"  próg={result['default_threshold']:.2f}: odpowiedź dla "
+            f"{result['coverage']:.0%} nagrań, trafność {_fmt(result['accuracy'])}"
+        )
+        if not result["target_met"]:
+            print(
+                f"  UWAGA: żaden próg nie daje trafności {result['target_accuracy']:g} "
+                f"przy odpowiedzi dla co najmniej {result['min_coverage']:.0%} nagrań"
+            )
+        print(f"  plik: {path}")
+    return 0
+
+
 def _cmd_demo(config: Config, args: argparse.Namespace) -> int:
     """Gradio demo; ``--smoke`` checks the path without starting a server (FR-13)."""
     from . import demo as demo_module
@@ -1018,12 +1054,13 @@ def _cmd_demo(config: Config, args: argparse.Namespace) -> int:
     for path in paths:
         bundle = evaluate_module.load_run(config, path, device=device)
         bundles[demo_module.model_label(bundle)] = bundle
+        resolve_threshold(bundle, args.threshold)  # fail before the server starts
     first = next(iter(bundles.values()))
     if args.smoke:
-        return demo_module.smoke_check(first)
+        return demo_module.smoke_check(first, threshold=args.threshold)
     print(f"Demo: {len(bundles)} model(e): {', '.join(bundles)}; device {device}")
     print(f"  otwieram http://127.0.0.1:{args.port} (Ctrl+C kończy)")
-    demo_module.launch(bundles, port=args.port)
+    demo_module.launch(bundles, port=args.port, threshold=args.threshold)
     return 0
 
 
@@ -1085,6 +1122,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _cmd_aggregate(config, args)
             if args.command == "error-analysis":
                 return _cmd_error_analysis(config, args)
+            if args.command == "calibrate":
+                return _cmd_calibrate(config, args)
             if args.command == "demo":
                 return _cmd_demo(config, args)
             if args.command == "train":

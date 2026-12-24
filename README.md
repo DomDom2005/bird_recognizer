@@ -159,6 +159,19 @@ liczone jest top-3: model nie wymaga ponownego treningu. Tam, gdzie okna się na
 ich średnią, a okna odrzucone przez bramkowanie są opisane jako „cisza”. Granice fragmentów są
 tak dokładne, jak krok okna (CNN 10 s: 5 s, CRNN 3 s: 1,5 s). Zmiana modelu w UI od razu liczy wynik od nowa.
 
+Demo odpowiada **„nie wiem”**, gdy pewność (najwyższe średnie prawdopodobieństwo z okien) jest
+poniżej progu. Próg dobiera się na zbiorze walidacyjnym, więc potrzebne są lokalne dane (`data/`):
+
+```bash
+bird_recognizer calibrate                  # oba wbudowane modele -> artifacts/*/calibration.json
+bird_recognizer calibrate --run RUN        # jeden run -> runs/<run>/calibration.json
+bird_recognizer demo --threshold 0.7       # ręczny próg; 0 wyłącza „nie wiem”
+```
+
+Bez `calibration.json` demo używa progu tymczasowego 0,5 (`rejection` w `configs/default.yaml`)
+i pisze o tym pod wynikiem. Próg nie wychwyci każdego obcego dźwięku, bo model bywa pewny błędnej
+odpowiedzi.
+
 Demo działa na CPU, bez sieci; brak `best.pt` daje czytelny komunikat (kod 4), nie traceback.
 
 Każdy przebieg zapisuje `runs/<run_id>/{config.yaml, env.txt, metrics.json, metrics.jsonl,

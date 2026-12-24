@@ -12,6 +12,7 @@ from bird_recognizer import demo
 from bird_recognizer.cli import main
 from bird_recognizer.config import load_config
 from bird_recognizer.eval import evaluate as evaluate_module
+from bird_recognizer.timeline import Segment
 from support import make_catalog_with_audio, write_wav
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -139,16 +140,16 @@ def test_timeline_in_ui_message_and_figure_uses_seconds(tmp_dir: Path) -> None:
     assert prediction.timeline[-1].label is not None
     assert prediction.timeline[-1].end_s == 8.0
 
-    label, figure, message = demo.predict_for_ui(bundle, str(audio))
+    label, figure, message = demo.predict_for_ui(bundle, str(audio), 0.0)
     assert len(label) == 3
     assert "Oś czasu:" in message and "cisza" in message and "Model:" in message
     assert len(figure.axes) == 2
     assert all(axis.get_xlim() == (0.0, 8.0) for axis in figure.axes)
 
 
-def test_changing_the_model_recomputes_the_result(tmp_dir: Path, monkeypatch) -> None:
+def test_changing_the_model_recomputes_the_result(tmp_dir: Path) -> None:
     bundles = {"cnn": _bundled("demo-model"), "crnn": _bundled("demo-model-crnn")}
-    app = demo.build_app(bundles)
+    app = demo.build_app(bundles, threshold=0.0)
     radio = next(block for block in app.blocks.values() if getattr(block, "choices", None))
     audio = next(block for block in app.blocks.values() if type(block).__name__ == "Audio")
     handlers = [fn for fn in app.fns.values() if (radio._id, "change") in fn.targets]
@@ -166,3 +167,18 @@ def test_changing_the_model_recomputes_the_result(tmp_dir: Path, monkeypatch) ->
     label, figure, message = handler.fn(None, "crnn")
     assert label == {} and figure is None
     assert message == demo.model_card(bundles["crnn"])
+
+
+def test_rejected_recording_keeps_the_timeline_and_explains_it(tmp_dir: Path) -> None:
+    bundle = _bundled("demo-model-crnn")
+    audio = tmp_dir / "ptak.wav"
+    write_wav(audio, seconds=6.0, freq=3000.0)
+    label, _figure, message = demo.predict_for_ui(bundle, str(audio), 1.0)
+    assert label == demo.UNKNOWN_LABEL
+    assert "Oś czasu:" in message
+    assert "dotyczy całego nagrania" in message
+
+    two = [Segment(0.0, 5.0, 0, 0.9), Segment(5.0, 10.0, 4, 0.9)]
+    assert "różne gatunki" in demo.timeline_note(bundle, two, accepted=False)
+    assert "różne gatunki" not in demo.timeline_note(bundle, two[:1], accepted=False)
+    assert "nie wiem" not in demo.timeline_note(bundle, two)

@@ -21,12 +21,14 @@ import numpy as np
 from .data.audio import load_audio
 from .data.spectrogram import mel_spectrogram
 from .data.windows import iter_window_signals, plan_windows, valid_frames
-from .errors import DataError
+from .errors import AppError, DataError
 from .eval.evaluate import RunBundle, model_probs, species_names
+from .rejection import Threshold, resolve_threshold
 from .timeline import Segment, build_timeline, format_timeline
 
 LOGGER = logging.getLogger(__name__)
 
+UNKNOWN_LABEL = "nie wiem"
 TIMELINE_COLOR = "#257de0"
 
 DISCLAIMER = (
@@ -182,34 +184,88 @@ def model_label(bundle: RunBundle) -> str:
     return f"{name}, okno {bundle.config.audio.window_s:g} s{score}"
 
 
-def timeline_note(bundle: RunBundle, timeline: Sequence[Segment]) -> str:
-    """Markdown with the timeline in words and how to read it."""
+def timeline_note(
+    bundle: RunBundle, timeline: Sequence[Segment], *, accepted: bool = True
+) -> str:
+    """Markdown with the timeline in words and how to read it.
+
+    The threshold judges the average of the whole recording. Two birds singing in turn
+    lower that average, so a rejected recording may still have confident segments.
+    """
     line = format_timeline(timeline, species_names(bundle.config))
     hop = f"{bundle.config.audio.hop_s:g}".replace(".", ",")
-    return (
+    note = (
         f"**Oś czasu:** {line}\n\n"
         "Procent to średnia pewność modelu w danym fragmencie. Model zawsze wskazuje jeden "
         "ze znanych sobie gatunków, a granice fragmentów są tak dokładne, jak krok okna "
         f"({hop} s)."
     )
+    if not accepted:
+        several = len({segment.label for segment in timeline} - {None}) > 1
+        note += (
+            " Odpowiedź „nie wiem” dotyczy całego nagrania. "
+            + (
+                "Jeśli po kolei śpiewają w nim różne gatunki, średnia pewność spada, "
+                "choć pojedyncze fragmenty mogą być wyraźne."
+                if several
+                else "Traktuj oś czasu jako niepewną podpowiedź."
+            )
+        )
+    return note
 
 
-def predict_for_ui(bundle: RunBundle, path: str | None):
+def _percent(value: float) -> str:
+    """Whole percent, rounded down so a rejected score never looks equal to the threshold."""
+    return f"{int(value * 100 + 1e-6)}%"
+
+
+def decision_note(
+    top: list[tuple[str, float]], threshold: Threshold, species_count: int
+) -> str:
+    """Explain the answer: confidence against the threshold and, if rejected, why."""
+    name, confidence = top[0]
+    limit = f"{threshold.value * 100:.0f}%"
+    if threshold.accepts(confidence):
+        note = f"**Najbliżej: {name}**, pewność {_percent(confidence)} (próg {limit})."
+    else:
+        guesses = ", ".join(f"{item} {_percent(value)}" for item, value in top)
+        note = (
+            f"**Nie wiem. To prawdopodobnie nie jest żaden z {species_count} gatunków albo "
+            f"nagranie jest zbyt niewyraźne.** Najwyższa pewność to {_percent(confidence)}, "
+            f"a próg {limit}. "
+            f"Model zna tylko {species_count} gatunków i poza nimi jego wynik "
+            "nie jest wiarygodny.\n\n"
+            f"Najbliższe, ale niepewne: {guesses}."
+        )
+    if threshold.source == "fallback":
+        note += "\n\nPróg jest tymczasowy: ten model nie ma jeszcze kalibracji."
+    return note
+
+
+def predict_for_ui(bundle: RunBundle, path: str | None, threshold: float | None = None):
     """Gradio callback: never raises — returns a readable message instead."""
     if not path:
         return {}, None, "Wgraj plik audio (wav, mp3, ogg, flac)."
     try:
+        limit = resolve_threshold(bundle, threshold)
         prediction = analyse_file(bundle, Path(path))
-    except (DataError, OSError) as exc:
+    except (AppError, OSError) as exc:
         return {}, None, f"**BŁĄD:** {exc}"
+    top = prediction.top
     figure = render_spectrogram(
         bundle, prediction.signal, prediction.starts, prediction.timeline
     )
-    message = f"{timeline_note(bundle, prediction.timeline)}\n\n{model_card(bundle)}"
-    return dict(prediction.top), figure, message
+    accepted = limit.accepts(top[0][1])
+    label = dict(top) if accepted else UNKNOWN_LABEL
+    notes = (
+        decision_note(top, limit, len(bundle.config.species)),
+        timeline_note(bundle, prediction.timeline, accepted=accepted),
+        model_card(bundle),
+    )
+    return label, figure, "\n\n".join(notes)
 
 
-def build_app(bundles: dict[str, RunBundle]):
+def build_app(bundles: dict[str, RunBundle], *, threshold: float | None = None):
     """Build (but do not launch) the Gradio Blocks app for one or more models."""
     # Gradio pings analytics endpoints on launch; the demo must stay offline (FR-13).
     os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
@@ -222,13 +278,14 @@ def build_app(bundles: dict[str, RunBundle]):
         bundle = bundles.get(name, first)
         if not path:
             return {}, None, model_card(bundle)
-        return predict_for_ui(bundle, path)
+        return predict_for_ui(bundle, path, threshold)
 
     with gr.Blocks(title="bird_recognizer") as app:
         gr.Markdown(
             "# bird_recognizer — demo\n"
             "Nagraj ptaka mikrofonem albo wgraj plik; model zwraca top-3 gatunki, "
-            "oś czasu i spektrogram z oknami. Wybierz model, żeby porównać CNN z CRNN."
+            "oś czasu i spektrogram z oknami albo odpowiada „nie wiem”, gdy nie jest pewny. "
+            "Wybierz model, żeby porównać CNN z CRNN."
         )
         model_choice = gr.Radio(choices=names, value=names[0], label="Model")
         audio = gr.Audio(
@@ -240,8 +297,7 @@ def build_app(bundles: dict[str, RunBundle]):
             label = gr.Label(num_top_classes=3, label="Top-3 gatunki")
             plot = gr.Plot(label="Spektrogram i oś czasu")
         info = gr.Markdown(model_card(first))
-        # One event for both inputs: after a quick switch the last choice always wins,
-        # so the result on screen never belongs to a previously selected model.
+        # One event for both inputs: a quick model switch never leaves a stale answer.
         gr.on(
             triggers=[audio.change, model_choice.change],
             fn=run,
@@ -252,8 +308,10 @@ def build_app(bundles: dict[str, RunBundle]):
     return app
 
 
-def launch(bundles: dict[str, RunBundle], *, port: int = 7860) -> None:
-    app = build_app(bundles)
+def launch(
+    bundles: dict[str, RunBundle], *, port: int = 7860, threshold: float | None = None
+) -> None:
+    app = build_app(bundles, threshold=threshold)
     app.launch(server_port=port, show_error=True)
 
 
@@ -269,8 +327,9 @@ def _synthetic_wav(path: Path) -> Path:
     return path
 
 
-def smoke_check(bundle: RunBundle) -> int:
+def smoke_check(bundle: RunBundle, *, threshold: float | None = None) -> int:
     """Score a synthetic tone and print its top-3; proves the demo path works."""
+    limit = resolve_threshold(bundle, threshold)
     target = Path(bundle.config.paths.data_dir) / ".demo_smoke.wav"
     try:
         path = _synthetic_wav(target)
@@ -281,6 +340,9 @@ def smoke_check(bundle: RunBundle) -> int:
     print(f"  plik syntetyczny: 6 s ton 1000 Hz, okien: {len(prediction.starts)}")
     for name, probability in prediction.top:
         print(f"  {name}: {probability:.3f}")
+    top = prediction.top
+    answer = top[0][0] if limit.accepts(top[0][1]) else UNKNOWN_LABEL
+    print(f"  odpowiedź: {answer} (próg {limit.value:.2f}, źródło: {limit.source})")
     names = species_names(bundle.config)
     print(f"  oś czasu: {format_timeline(prediction.timeline, names)}")
     print("  UWAGA: to nie jest wynik badania — test okablowania demo.")
