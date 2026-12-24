@@ -63,7 +63,7 @@ Agent przyjmuje wartości domyślne, dopóki właściciel ich nie zmieni. Każda
 
 |ID|Decyzja|Domyślnie|
 |---|---|---|
-|D1|Lista gatunków|**12 gatunków** w `configs/species.yaml`: wróbel (*Passer domesticus*), mazurek (*Passer montanus*), bogatka (*Parus major*), modra (*Cyanistes caeruleus*), kos (*Turdus merula*), kwiczoł (*Turdus philomelos*), rudzik (*Erithacus rubecula*), zięba (*Fringilla coelebs*), szczygieł (*Carduelis carduelis*), dzwoniec (*Chloris chloris*), pierwiosnek (*Phylloscopus collybita*), piecuszek (*Phylloscopus trochilus*). Cztery pary mylące się: wróbel/mazurek, bogatka/modra, kos/kwiczoł, pierwiosnek/piecuszek. Model nie może odróżniać pary po metadanych — tylko po dźwięku. Lista jest konfiguracją, nie stałą w kodzie; zmiana wymaga zgody człowieka|
+|D1|Lista gatunków|**12 gatunków** w `configs/species.yaml`: wróbel (*Passer domesticus*), mazurek (*Passer montanus*), bogatka (*Parus major*), modra (*Cyanistes caeruleus*), kos (*Turdus merula*), śpiewak (*Turdus philomelos*), rudzik (*Erithacus rubecula*), zięba (*Fringilla coelebs*), szczygieł (*Carduelis carduelis*), dzwoniec (*Chloris chloris*), pierwiosnek (*Phylloscopus collybita*), piecuszek (*Phylloscopus trochilus*). Cztery pary mylące się: wróbel/mazurek, bogatka/modra, kos/śpiewak, pierwiosnek/piecuszek. Model nie może odróżniać pary po metadanych — tylko po dźwięku. Lista jest konfiguracją, nie stałą w kodzie; zmiana wymaga zgody człowieka|
 |D2|Metryki|**macro-F1 na poziomie nagrania** = metryka główna; dodatkowo top-1 i top-3 accuracy na poziomie nagrania oraz na poziomie okna, macierz pomyłek, per-class precision/recall/F1. Zawsze raportuj `n` i liczbę klas|
 |D3|Podział danych|Według **nagrania** (nigdy według okna), **grupami po nagrywającym** (ten sam `rec` nie może wystąpić w dwóch podziałach), stratyfikacja po gatunku, seed 42, stosunek 70/15/15 z minimum 3 nagraniami na gatunek w teście|
 |D4|Framework|PyTorch + torchaudio (ścieżka główna). `librosa` tylko w skryptach eksploracyjnych — nie w ścieżce treningowej|
@@ -445,7 +445,7 @@ Liczbę parametrów zmierz i zapisz w `runs/<run_id>/env.txt`; nie wpisuj do dok
 |`optimizer`|AdamW|
 |`lr`|1e-3 od zera, 3e-4 fine-tune|
 |`weight_decay`|1e-4|
-|`scheduler`|cosine, `warmup_epochs=1`|
+|`scheduler`|cosine (bez warmupu)|
 |`epochs`|max 50 (transfer 20)|
 |`early_stopping`|patience 8 po val macro-F1, `min_delta=1e-3`|
 |`grad_clip`|5,0|
@@ -482,7 +482,7 @@ Kolumny: `run_id`, `created_at`, `model`, `pretrained`, `pool`, `window_s`, `aug
 
 ### 11.3 `docs/experiments.md`
 
-Generowany przez `report`: (1) tabela główna z 11.2, (2) tabela par mylących (wróbel/mazurek, bogatka/modra, kos/kwiczoł, pierwiosnek/piecuszek) z F1 per klasa, (3) wynik na zbiorze własnym (test vs own), (4) sekcja „Wnioski” — **wypełniana przez człowieka**, agent nie wymyśla wniosków badawczych.
+Generowany przez `report`: (1) tabela główna z 11.2, (2) tabela par mylących (wróbel/mazurek, bogatka/modra, kos/śpiewak, pierwiosnek/piecuszek) z F1 per klasa, (3) wynik na zbiorze własnym (test vs own), (4) sekcja „Wnioski” — **wypełniana przez człowieka**, agent nie wymyśla wniosków badawczych.
 
 ### 11.4 Raport końcowy / prezentacja
 
@@ -881,7 +881,7 @@ i `metrics.json` (geometria okna, model, opcje) i zapisuje `runs/<run>/eval_<spl
 `runs/<run>/analysis/{errors.md, pairs.csv, per_species.csv, worst_recordings.csv}` z metadanymi
 z katalogu (`q`, `type`, `also`, `rmk`, `rec`, link XC) i cache (okna, udział odrzuconych).
 Sekcje 3–4 `docs/experiments.md` czytają te pliki; brak `eval_test`/`eval_own` jest jawnie
-oznaczony, nie pominięty. **Zbiór własny** to `data/own/<gatunek>/` (`*.wav|mp3|flac|ogg`) —
+oznaczony, nie pominięty. **Zbiór własny** to `data/own/<gatunek>/` (`*.wav|mp3|flac|ogg|m4a`) —
 zadanie człowieka; brak danych → `eval --split own` kończy się kodem 3, a raport pisze
 „brak nagrań własnych”, bez żadnego syntetyku. Bramka: **253 testy**, pokrycie `eval/` **96%**,
 `eval`/`aggregate`/`error-analysis` exit 0 na runie `20261120-231935-crnn-rnn-crnn-gru-s42`

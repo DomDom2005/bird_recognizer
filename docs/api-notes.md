@@ -75,7 +75,7 @@ Zapytanie: `sp:"<łacina>" cnt:poland q:">C"` (bez taga `status`, patrz 3.1).
 | bogatka | 606 |
 | modra | 182 |
 | kos | 342 |
-| kwiczoł | 275 |
+| śpiewak | 275 |
 | pierwiosnek | 319 |
 | piecuszek | 164 |
 | rudzik | 299 |

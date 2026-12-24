@@ -1,6 +1,7 @@
 """Audio loading and conditioning (SPEC FR-4, §10.1).
 
-Decoding uses ``soundfile`` (libsndfile reads wav/flac/ogg **and mp3**); resampling
+Decoding uses ``soundfile`` (libsndfile reads wav/flac/ogg **and mp3**); AAC containers
+such as phone ``.m4a`` files, which libsndfile cannot read, go through ffmpeg. Resampling
 uses ``torchaudio.functional.resample``. The high-pass filter removes wind rumble
 below 100 Hz with a Butterworth filter applied forward-backward (zero phase).
 """
@@ -8,6 +9,8 @@ below 100 Hz with a Butterworth filter applied forward-backward (zero phase).
 from __future__ import annotations
 
 import logging
+import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -21,9 +24,46 @@ from ..errors import DataError
 
 LOGGER = logging.getLogger(__name__)
 
+#: Formats libsndfile cannot decode; ffmpeg handles them instead.
+FFMPEG_SUFFIXES = (".m4a", ".aac", ".wma")
+FFMPEG_SAMPLE_RATE = 48000
+FFMPEG_TIMEOUT_S = 300
+
+
+def _read_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
+    """Decode a local file to mono float32 with ffmpeg."""
+    executable = shutil.which("ffmpeg")
+    if executable is None:
+        raise DataError(
+            f"nie mogę odczytać audio {path.name}: format {path.suffix} wymaga ffmpeg w PATH "
+            "(albo przekonwertuj plik do wav/mp3)"
+        )
+    command = [
+        executable, "-nostdin", "-v", "error",
+        "-protocol_whitelist", "file",
+        "-i", str(path.resolve()),
+        "-vn", "-ac", "1", "-ar", str(FFMPEG_SAMPLE_RATE),
+        "-f", "f32le", "pipe:1",
+    ]  # fmt: skip
+    try:
+        completed = subprocess.run(
+            command, capture_output=True, check=True, timeout=FFMPEG_TIMEOUT_S
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="replace").strip()
+        raise DataError(f"nie mogę odczytać audio {path.name}: {detail}") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise DataError(f"nie mogę odczytać audio {path.name}: {exc}") from exc
+    signal = np.frombuffer(completed.stdout, dtype="<f4").astype(np.float32)
+    if signal.size == 0:
+        raise DataError(f"pusty plik audio: {path.name}")
+    return signal, FFMPEG_SAMPLE_RATE
+
 
 def read_audio(path: Path) -> tuple[np.ndarray, int]:
     """Decode a file to ``(mono float32, sample_rate)``; raise :class:`DataError`."""
+    if path.suffix.lower() in FFMPEG_SUFFIXES:
+        return _read_with_ffmpeg(path)
     try:
         data, sample_rate = sf.read(str(path), dtype="float32", always_2d=True)
     except (RuntimeError, OSError) as exc:

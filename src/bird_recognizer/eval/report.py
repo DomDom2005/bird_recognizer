@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from ..config import former_species_names
 from ..errors import DataError
 
 GENERATED_NOTE = (
@@ -180,8 +181,9 @@ def _pairs_section(
     lines = [header, divider]
     for pair, pair_species in species_pairs.items():
         for species in pair_species:
+            names = (species, *former_species_names(species))
             cells = [
-                _fmt(run_f1[run].get(species), 3) if species in run_f1[run] else "n/d"
+                _fmt(next((run_f1[run][name] for name in names if name in run_f1[run]), None))
                 for run in used_runs
             ]
             lines.append(f"| {pair} | {species} | " + " | ".join(cells) + " |")

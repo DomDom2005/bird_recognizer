@@ -143,3 +143,13 @@ def test_atomic_write_leaves_no_temp_file(config, tmp_dir: Path) -> None:
     build_catalog(config, client, data_dir=tmp_dir, species_filter=["bogatka"], refresh=True)
     leftovers = list(tmp_dir.glob(".*.tmp"))
     assert leftovers == []
+
+
+def test_former_species_name_is_mapped_only_for_the_matching_latin_name(tmp_dir: Path) -> None:
+    path = tmp_dir / "catalog.jsonl"
+    rows = [
+        {"id": "1", "species_pl": "kwiczoł", "species_latin": "Turdus philomelos"},
+        {"id": "2", "species_pl": "kwiczoł", "species_latin": "Turdus pilaris"},
+    ]
+    path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+    assert [entry["species_pl"] for entry in load_catalog(path)] == ["śpiewak", "kwiczoł"]

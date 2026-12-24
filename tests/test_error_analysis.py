@@ -12,7 +12,7 @@ from bird_recognizer.eval.error_analysis import (
     write_analysis,
 )
 
-NAMES = {0: "kos", 1: "kwiczoł", 2: "bogatka"}
+NAMES = {0: "kos", 1: "śpiewak", 2: "bogatka"}
 LABELS = [0, 1, 2]
 
 
@@ -68,9 +68,9 @@ def test_analyse_finds_pairs_recall_and_worst(tmp_dir: Path) -> None:
     )
     assert analysis["n"] == 3
     pairs = {(row["truth_name"], row["predicted_name"]): row["count"] for row in analysis["pairs"]}
-    assert pairs == {("kos", "kwiczoł"): 1, ("bogatka", "kos"): 1}
+    assert pairs == {("kos", "śpiewak"): 1, ("bogatka", "kos"): 1}
     recall = {row["species"]: row["recall"] for row in analysis["per_species"]}
-    assert recall == {"kos": 0.0, "kwiczoł": 1.0, "bogatka": 0.0}
+    assert recall == {"kos": 0.0, "śpiewak": 1.0, "bogatka": 0.0}
     worst_ids = [row["recording_id"] for row in analysis["worst"]]
     assert worst_ids == ["r3", "r1", "r2"], "najgorsze sortowane po 1 - p(prawda)"
     assert analysis["label_noise_suspects"] == 1  # tylko r1 ma 'also'

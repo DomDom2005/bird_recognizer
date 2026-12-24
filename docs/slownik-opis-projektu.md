@@ -379,7 +379,7 @@ Kara za duże wagi (tu 1e-4) — regularyzacja, mniej przeuczenia.
 Harmonogram zmniejszający lr po cosinusie do końca treningu.
 
 **Warmup**
-Pierwsze epoki z rosnącym lr, żeby trening startował stabilnie (tu 1 epoka).
+Pierwsze epoki z rosnącym lr, żeby trening startował stabilnie (w tym projekcie nieużywane).
 
 **Gradient clipping**
 Ograniczenie normy gradientu (tu 5,0), żeby jeden „wybuch” nie zepsuł wag.
@@ -582,7 +582,7 @@ Sterowanie programem komendami w terminalu: `python -m bird_recognizer.cli ...`.
 Uruchomienie modułu Pythona (tu CLI) bez polegania na wpisie w PATH.
 
 **pytest**
-Framework testów; tu 259 testów offline.
+Framework testów; tu 269 testów offline.
 
 **Test offline**
 Test, który nie łączy się z siecią; `conftest.py` blokuje gniazda.

@@ -96,7 +96,7 @@ używaj równoważnej formy `python -m bird_recognizer.cli <komenda>`.
 - **`eval` czyta geometrię z `config.yaml` runu**, nie z bieżącego `configs/`: run 5 s/10 s
   musi być liczony na cache `data/windowN`. Wyniki idą do `runs/<run>/eval_<split>/` i
   `runs/<run>/analysis/`, nie nadpisują `metrics.json` treningu.
-- **Zbiór własny:** `data/own/<gatunek>/` (`*.wav|mp3|flac|ogg`). Brak danych → kod 3 i jawne
+- **Zbiór własny:** `data/own/<gatunek>/` (`*.wav|mp3|flac|ogg|m4a`). Brak danych → kod 3 i jawne
   „brak nagrań własnych” w raporcie; nie podstawiaj syntetyku ani cudzych nagrań.
 - `balanced_accuracy` = macro recall po **wszystkich** klasach; klasa nieobecna w podziale ma
   recall 0 (nie znika z metryki). Pary mylące liczone tylko z realnych pomyłek (prawda ≠ predykcja).

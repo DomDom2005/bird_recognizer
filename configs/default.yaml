@@ -49,7 +49,6 @@ gating:
 augment:
   preset: basic        # none | basic | full (SPEC §10.3)
   shift_s: 1.0
-  gain_db: 3.0
   noise_snr_min: 5.0
   noise_snr_max: 20.0
   mixup_alpha: 0.4
@@ -72,5 +71,4 @@ training:
   class_weight: balanced
   label_smoothing: 0.0
   scheduler: cosine
-  warmup_epochs: 1
   num_workers: 0       # Windows: >0 wymaga if __name__ == "__main__"

@@ -299,6 +299,22 @@ Każdy wpis: co SPEC zakładał, co jest naprawdę, gdzie poprawiono.
     użycie **niekomercyjne**; nie jest to redystrybucja audio, ale przy publikacji trzeba podać
     źródło i nie sprzedawać modeli. Testy `tests/test_demo.py` pilnują kompletności artefaktów,
     sensownych metryk i smoke'u obu ścieżek.
+58. **Klasa „kwiczoł” okazała się śpiewakiem (poprawione 2026-12-24).** `configs/species.yaml`
+    łączył polską nazwę „kwiczoł” z *Turdus philomelos*, czyli śpiewakiem (kwiczoł to
+    *Turdus pilaris*). Zapytania do xeno-canto używają nazwy łacińskiej, więc dane, modele i wyniki
+    od początku dotyczyły śpiewaka; błędna była tylko etykieta. Decyzja właściciela: klasa zostaje
+    śpiewakiem, bez ponownego treningu. Nazwa zmieniona w configu, artefaktach demo i dokumentach
+    z wynikami (liczby bez zmian). Lokalny `catalog.jsonl`, `meta.json` w cache i wyniki starszych
+    runów mogą zawierać starą nazwę: kod mapuje ją przy odczycie, ale tylko dla pary
+    („kwiczoł”, *Turdus philomelos*), więc prawdziwego kwiczoła można kiedyś dodać. Starsze wpisy
+    dziennika i historia git zachowują dawną nazwę.
+59. **Poprawki po przeglądzie jakości (2026-12-24).** (a) `load_run` nie odtwarzał z runu seeda,
+    augmentacji ani progów ciszy, więc `eval` raportował wartości z bieżącego configu; metryki
+    `val`/`test` tego nie odczuły, bo okna pochodzą z cache, ale `own` i demo używają progów.
+    (b) `.m4a` był na liście formatów, a libsndfile go nie czyta; dekoduje go teraz ffmpeg.
+    (c) `load_recording` budował maskę po osi mel zamiast po czasie; trening i `eval` jej nie
+    używają. (d) `warmup_epochs` i `gain_db` nic nie robiły i zostały usunięte z configu; warmupu
+    nie dodano, bo nowe runy przestałyby być porównywalne z macierzą.
 
 ## Wznowienie po przerwie (2026-11-18)
 

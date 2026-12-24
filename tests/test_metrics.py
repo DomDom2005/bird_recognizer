@@ -41,9 +41,9 @@ def test_balanced_accuracy_is_mean_recall() -> None:
 
 def test_per_class_metrics_has_support_and_names() -> None:
     truth, predicted = _known_matrix()
-    names = {0: "kos", 1: "kwiczoł", 2: "bogatka"}
+    names = {0: "kos", 1: "śpiewak", 2: "bogatka"}
     rows = per_class_metrics(truth, predicted, labels=[0, 1, 2], names=names)
-    assert [row["species"] for row in rows] == ["kos", "kwiczoł", "bogatka"]
+    assert [row["species"] for row in rows] == ["kos", "śpiewak", "bogatka"]
     assert [row["support"] for row in rows] == [3, 4, 3]
     assert rows[0]["f1"] == pytest.approx(2 / 3)
     assert rows[1]["f1"] == pytest.approx(3 / 4)
@@ -53,10 +53,10 @@ def test_per_class_metrics_has_support_and_names() -> None:
 def test_confusion_pairs_returns_most_frequent_mistakes() -> None:
     truth = [0, 0, 0, 1, 1, 2, 2]
     predicted = [0, 1, 1, 1, 1, 0, 2]
-    names = {0: "kos", 1: "kwiczoł", 2: "bogatka"}
+    names = {0: "kos", 1: "śpiewak", 2: "bogatka"}
     pairs = confusion_pairs(truth, predicted, names=names, top=10)
     assert pairs[0]["truth_name"] == "kos"
-    assert pairs[0]["predicted_name"] == "kwiczoł"
+    assert pairs[0]["predicted_name"] == "śpiewak"
     assert pairs[0]["count"] == 2
     assert all(row["truth"] != row["predicted"] for row in pairs)
 

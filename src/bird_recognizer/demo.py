@@ -122,7 +122,7 @@ def model_label(bundle: RunBundle) -> str:
 def predict_for_ui(bundle: RunBundle, path: str | None):
     """Gradio callback: never raises — returns a readable message instead."""
     if not path:
-        return {}, None, "Wgraj plik audio (wav, mp3, ogg, flac)."
+        return {}, None, "Wgraj plik audio (wav, mp3, ogg, flac, m4a)."
     try:
         top, starts, signal = predict_file(bundle, Path(path))
     except (DataError, OSError) as exc:
@@ -153,7 +153,7 @@ def build_app(bundles: dict[str, RunBundle]):
         audio = gr.Audio(
             sources=["microphone", "upload"],
             type="filepath",
-            label="Nagraj lub wybierz nagranie (wav / mp3 / ogg / flac)",
+            label="Nagraj lub wybierz nagranie (wav / mp3 / ogg / flac / m4a)",
         )
         with gr.Row():
             label = gr.Label(num_top_classes=3, label="Top-3 gatunki")
