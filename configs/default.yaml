@@ -74,3 +74,10 @@ training:
   scheduler: cosine
   warmup_epochs: 1
   num_workers: 0       # Windows: >0 wymaga if __name__ == "__main__"
+
+embeddings:            # klasyfikator na cechach BirdNET 3.0 (docs/modele-ptasie.md)
+  batch_size: 8        # wpływa tylko na szybkość
+  c_min: 0.00001       # siatka C (odwrotność regularyzacji), wybór na walidacji
+  c_max: 0.1
+  c_steps: 5
+  max_iter: 1000

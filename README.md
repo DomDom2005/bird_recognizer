@@ -121,6 +121,16 @@ bird_recognizer --smoke train cnn       # szybki podzbiór (2 nagrania/gatunek, 
 `train transfer` bez `--scratch` używa wag ImageNet (dociągane raz do `~/.cache/torch`;
 gdy ten katalog jest niezapisywalny, wskaż inny przez `TORCH_HOME`).
 
+Gotowy model ptasi (BirdNET 3.0) z małym klasyfikatorem, licencje i ryzyko zawyżonego wyniku:
+[`docs/modele-ptasie.md`](docs/modele-ptasie.md):
+
+```bash
+pip install -r requirements-embeddings.txt
+bird_recognizer embeddings build        # cechy okien z cache, wznawialne
+bird_recognizer embeddings train
+bird_recognizer embeddings compare --runs RUN_BIRDNET RUN_CNN
+```
+
 Ablacje i tabela wyników (etap 6):
 
 ```bash
@@ -262,8 +272,8 @@ Pełne drzewo: `project info/SPEC.md` §5. Dane (`data/`) i wyniki (`runs/`) są
   (`empty_after_gating`); na pełnym zbiorze dotyczyło to 19 nagrań, a 1 nie dało się zdekodować
   (razem 20/2917 bez cache; 0 w zbiorze testowym).
 - Wszystkie punkty SPEC §4.3 zostały sprawdzone przez `probe_api.py --live` (wyniki:
-  `docs/api-notes.md`); otwarte pozostaje tylko `ODŁOŻONE (D12)` — dostępność i licencje wag
-  BirdNET / Perch / PANNs, potrzebne wyłącznie przy rozszerzeniu D12.
+  `docs/api-notes.md`). Licencje BirdNET i Perch (D12) opisuje `docs/modele-ptasie.md`; PANNs nie
+  sprawdzano.
 - Repozytorium docelowe `https://github.com/DomDom2005/bird_recognizer` **nie jest jeszcze
   utworzone na GitHubie** (potwierdzone 2026-11-21); branch docelowy `main`.
 

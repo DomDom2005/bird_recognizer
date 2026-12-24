@@ -115,7 +115,7 @@ Agent przyjmuje wartości domyślne, dopóki właściciel ich nie zmieni. Każda
 | 4 | Czy `q:">C"` zwraca A i B | działa; dla wróbla 119 nagrań (vs. brak taga `q` — porównanie w `docs/api-notes.md`) | `ZWERYFIKOWANE` |
 | 5 | Dostępność gatunków z D1 | 81–606 nagrań na gatunek; minimum to szczygieł (81), wszystkie > 50 → D1 wykonalne bez luzowania filtra | `ZWERYFIKOWANE` |
 | 6 | `page` poza `1..numPages` | HTTP 400 `client_error` (nie pusta lista) — traktuj jako błąd parametru, nie koniec danych | `ZWERYFIKOWANE` |
-| 7 | Dostępność i licencja wag BirdNET / Perch / PANNs | nie sprawdzane — potrzebne tylko, jeśli D12 wejdzie w grę | `ODŁOŻONE (D12)` |
+| 7 | Dostępność i licencja wag BirdNET / Perch / PANNs | BirdNET 3.0: Apache 2.0 + zasady użycia; 2.4: CC BY-NC-SA 4.0; Perch v2: niepotwierdzona u źródła; PANNs nie sprawdzano (2026-12-24, `docs/modele-ptasie.md`) | `ZWERYFIKOWANE` (BirdNET) |
 
 Rozbieżność wykryta przy weryfikacji: tag `status:identified` z dokumentacji jest **odrzucany przez
 API** (HTTP 400) — patrz §4.1 i `docs/api-notes.md` §3.1. Tag domyślnie wyłączony; skutek: brak

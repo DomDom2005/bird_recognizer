@@ -142,6 +142,11 @@ def load_run(
     )
     run_config = _apply_snapshot(config, snapshot, data_dir)
     model_name = str(metrics.get("model") or "")
+    if model_name == "embeddings":
+        raise ModelError(
+            "run `embeddings` ma już metryki testu w eval_test/; dla własnych plików użyj "
+            "`bird_recognizer embeddings predict --run RUN PLIK`"
+        )
     if model_name == "mfcc":
         raise ModelError(
             "eval obsługuje runy neuronowe (cnn/crnn/transfer); "

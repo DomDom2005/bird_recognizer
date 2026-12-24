@@ -1,0 +1,3 @@
+# Opcjonalne: gotowy model BirdNET 3.0 (docs/modele-ptasie.md). Instalacja po requirements.txt.
+# Kod pakietu: MIT; wagi pobierane przy pierwszym użyciu (345 MB, Zenodo): Apache-2.0.
+birdnet==1.8.0
