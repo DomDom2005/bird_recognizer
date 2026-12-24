@@ -150,9 +150,14 @@ i jawne „brak nagrań własnych” w raporcie — nic nie jest podstawiane w z
 Demo (etap 8):
 
 ```bash
-bird_recognizer demo --run RUN             # Gradio: plik → top-3 + spektrogram z oknami
+bird_recognizer demo --run RUN             # Gradio: plik → top-3, oś czasu, spektrogram z oknami
 bird_recognizer demo --run RUN --smoke     # bez serwera: sprawdza ścieżkę na tonie syntetycznym
 ```
+
+Oś czasu (np. „0–10 s kos (81%), 10–20 s rudzik (64%)”) powstaje z wyników tych samych okien, z których
+liczone jest top-3: model nie wymaga ponownego treningu. Tam, gdzie okna się nakładają, wynik jest
+ich średnią, a okna odrzucone przez bramkowanie są opisane jako „cisza”. Granice fragmentów są
+tak dokładne, jak krok okna (CNN 10 s: 5 s, CRNN 3 s: 1,5 s). Zmiana modelu w UI od razu liczy wynik od nowa.
 
 Demo działa na CPU, bez sieci; brak `best.pt` daje czytelny komunikat (kod 4), nie traceback.
 

@@ -249,7 +249,7 @@ Katalogi poza repo (gitignore): `data/` (`raw/`, `cache/`, `own/`, `catalog.json
 
 **FR-12 Analiza błędów.** `error-analysis --run RUN`: 10 najczęstszych par (prawda → predykcja), per-gatunek recall, lista nagrań z największą stratą; do każdego wpisu dołącz metadane z katalogu (`q`, `type`, `also` ≠ puste, `rmk`, liczba okien, udział okien odrzuconych). Wyeksportuj Markdown + CSV.
 
-**FR-13 Demo.** `demo --run RUN`: Gradio; wgraj plik (wav/mp3/ogg/flac) → top-3 gatunki z prawdopodobieństwami, wykres spektrogramu z zaznaczonymi oknami, informacja o modelu i o tym, że wynik jest eksperymentalny. Działa na CPU, bez sieci. Brak checkpointu → czytelny błąd, nie traceback.
+**FR-13 Demo.** `demo --run RUN`: Gradio; wgraj plik (wav/mp3/ogg/flac) → top-3 gatunki z prawdopodobieństwami, oś czasu gatunków z wyników okien, wykres spektrogramu z zaznaczonymi oknami, informacja o modelu i o tym, że wynik jest eksperymentalny. Działa na CPU, bez sieci. Brak checkpointu → czytelny błąd, nie traceback.
 
 **FR-14 Raport.** `report --runs ... --out docs/experiments.md`: generuje tabelę wyników (model, okno, augmentacje, pretrained, pooling, macro-F1 nagranie, top-3, różnica względem referencji), sekcję „wnioski” wypełnianą ręcznie przez człowieka, listę runów z seedami.
 
