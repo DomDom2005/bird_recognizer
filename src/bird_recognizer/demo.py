@@ -1,4 +1,5 @@
-"""Gradio demo: record or upload a recording, get top-3 species and the spectrogram (FR-13).
+"""Gradio demo: record or upload a recording, get top-3 species, a species timeline
+and the spectrogram (FR-13).
 
 Runs on CPU, without network. The model is loaded from a training run exactly like
 ``eval`` does (run's own config and checkpoint). ``--smoke`` never starts the server:
@@ -11,6 +12,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -18,10 +21,15 @@ import numpy as np
 from .data.audio import load_audio
 from .data.spectrogram import mel_spectrogram
 from .data.windows import iter_window_signals, plan_windows, valid_frames
-from .errors import DataError
+from .errors import AppError, DataError
 from .eval.evaluate import RunBundle, model_probs, species_names
+from .rejection import Threshold, resolve_threshold
+from .timeline import Segment, build_timeline, format_timeline
 
 LOGGER = logging.getLogger(__name__)
+
+UNKNOWN_LABEL = "nie wiem"
+TIMELINE_COLOR = "#257de0"
 
 DISCLAIMER = (
     "**To wynik eksperymentalny.** Model rozpoznaje 12 gatunków polskich ptaków "
@@ -39,10 +47,18 @@ def ranking(bundle: RunBundle, probabilities: np.ndarray, top: int = 3) -> list[
     return scored[:top]
 
 
-def predict_file(
-    bundle: RunBundle, path: Path
-) -> tuple[list[tuple[str, float]], list[float], np.ndarray]:
-    """Score one audio file; returns top-3, kept-window starts and the raw signal."""
+@dataclass(frozen=True)
+class FilePrediction:
+    """Everything the demo shows for one file, from a single model pass."""
+
+    top: list[tuple[str, float]]
+    starts: list[float]
+    signal: np.ndarray
+    timeline: list[Segment]
+
+
+def analyse_file(bundle: RunBundle, path: Path) -> FilePrediction:
+    """Score one audio file: recording-level top-3 plus the species timeline."""
     signal = load_audio(Path(path), bundle.config.audio)
     plan = plan_windows(signal, bundle.config.audio, bundle.config.gating)
     frames: list[np.ndarray] = []
@@ -59,30 +75,79 @@ def predict_file(
     probabilities = model_probs(
         bundle.model, np.stack(frames).astype(np.float32), lengths, bundle.device
     )
-    return ranking(bundle, probabilities.mean(axis=0)), starts, signal
+    return FilePrediction(
+        top=ranking(bundle, probabilities.mean(axis=0)),
+        starts=starts,
+        signal=signal,
+        timeline=build_timeline(plan, probabilities, total_samples=signal.size),
+    )
 
 
-def render_spectrogram(bundle: RunBundle, signal: np.ndarray, starts: list[float]):
-    """Matplotlib figure of the log-mel map with kept windows marked."""
+def predict_file(
+    bundle: RunBundle, path: Path
+) -> tuple[list[tuple[str, float]], list[float], np.ndarray]:
+    """Score one audio file; returns top-3, kept-window starts and the raw signal."""
+    prediction = analyse_file(bundle, path)
+    return prediction.top, prediction.starts, prediction.signal
+
+
+def _draw_timeline(axis, timeline: Sequence[Segment], names: dict[int, str]) -> None:
+    """One row per detected species, in order of appearance; gaps are silence."""
+    voiced = [segment for segment in timeline if segment.label is not None]
+    rows = {label: row for row, label in enumerate(dict.fromkeys(s.label for s in voiced))}
+    axis.barh(
+        [rows[segment.label] for segment in voiced],
+        [segment.end_s - segment.start_s for segment in voiced],
+        left=[segment.start_s for segment in voiced],
+        height=0.6,
+        color=TIMELINE_COLOR,
+    )
+    axis.set_yticks(list(rows.values()), [names[label] for label in rows])
+    axis.set_ylim(len(rows) - 0.5, -0.5)
+    axis.tick_params(axis="y", length=0)
+    axis.grid(axis="x", color="#dddddd", linewidth=0.6)
+    axis.set_axisbelow(True)
+    axis.spines[["top", "right", "left"]].set_visible(False)
+    axis.set_title("oś czasu gatunków; przerwa = cisza")
+
+
+def render_spectrogram(
+    bundle: RunBundle,
+    signal: np.ndarray,
+    starts: list[float],
+    timeline: Sequence[Segment] = (),
+):
+    """Matplotlib figure: log-mel map with kept windows and the timeline below it."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     mel = mel_spectrogram(signal, bundle.config.audio.sample_rate, bundle.config.spectrogram)
-    frames_per_second = (
-        bundle.config.audio.sample_rate / bundle.config.spectrogram.hop_length
-    )
-    figure, axis = plt.subplots(figsize=(10, 4))
-    axis.imshow(mel, origin="lower", aspect="auto", cmap="magma")
-    for start in starts:
-        axis.axvline(
-            start * frames_per_second,
-            color="cyan",
-            linewidth=0.8,
-            alpha=0.9,
+    sample_rate = bundle.config.audio.sample_rate
+    duration = signal.size / sample_rate
+    # Frame centres sit at multiples of the hop, so the image edges are half a hop out.
+    hop_s = bundle.config.spectrogram.hop_length / sample_rate
+    extent = (-hop_s / 2, (mel.shape[1] - 0.5) * hop_s, -0.5, mel.shape[0] - 0.5)
+    if timeline:
+        rows = len({segment.label for segment in timeline} - {None})
+        strip = 0.5 + 0.3 * rows
+        figure, (axis, strip_axis) = plt.subplots(
+            2,
+            1,
+            figsize=(10, 4 + strip),
+            sharex=True,
+            height_ratios=(4, strip),
         )
-    axis.set_xlabel("czas [s]")
+        _draw_timeline(strip_axis, timeline, species_names(bundle.config))
+        strip_axis.set_xlabel("czas [s]")
+    else:
+        figure, axis = plt.subplots(figsize=(10, 4))
+        axis.set_xlabel("czas [s]")
+    axis.imshow(mel, origin="lower", aspect="auto", cmap="magma", extent=extent)
+    for start in starts:
+        axis.axvline(start, color="cyan", linewidth=0.8, alpha=0.9)
+    axis.set_xlim(0, duration)
     axis.set_ylabel("pasmo mel")
     axis.set_title("log-mel; pionowe linie = zachowane okna")
     figure.tight_layout()
@@ -119,19 +184,88 @@ def model_label(bundle: RunBundle) -> str:
     return f"{name}, okno {bundle.config.audio.window_s:g} s{score}"
 
 
-def predict_for_ui(bundle: RunBundle, path: str | None):
+def timeline_note(
+    bundle: RunBundle, timeline: Sequence[Segment], *, accepted: bool = True
+) -> str:
+    """Markdown with the timeline in words and how to read it.
+
+    The threshold judges the average of the whole recording. Two birds singing in turn
+    lower that average, so a rejected recording may still have confident segments.
+    """
+    line = format_timeline(timeline, species_names(bundle.config))
+    hop = f"{bundle.config.audio.hop_s:g}".replace(".", ",")
+    note = (
+        f"**Oś czasu:** {line}\n\n"
+        "Procent to średnia pewność modelu w danym fragmencie. Model zawsze wskazuje jeden "
+        "ze znanych sobie gatunków, a granice fragmentów są tak dokładne, jak krok okna "
+        f"({hop} s)."
+    )
+    if not accepted:
+        several = len({segment.label for segment in timeline} - {None}) > 1
+        note += (
+            " Odpowiedź „nie wiem” dotyczy całego nagrania. "
+            + (
+                "Jeśli po kolei śpiewają w nim różne gatunki, średnia pewność spada, "
+                "choć pojedyncze fragmenty mogą być wyraźne."
+                if several
+                else "Traktuj oś czasu jako niepewną podpowiedź."
+            )
+        )
+    return note
+
+
+def _percent(value: float) -> str:
+    """Whole percent, rounded down so a rejected score never looks equal to the threshold."""
+    return f"{int(value * 100 + 1e-6)}%"
+
+
+def decision_note(
+    top: list[tuple[str, float]], threshold: Threshold, species_count: int
+) -> str:
+    """Explain the answer: confidence against the threshold and, if rejected, why."""
+    name, confidence = top[0]
+    limit = f"{threshold.value * 100:.0f}%"
+    if threshold.accepts(confidence):
+        note = f"**Najbliżej: {name}**, pewność {_percent(confidence)} (próg {limit})."
+    else:
+        guesses = ", ".join(f"{item} {_percent(value)}" for item, value in top)
+        note = (
+            f"**Nie wiem. To prawdopodobnie nie jest żaden z {species_count} gatunków albo "
+            f"nagranie jest zbyt niewyraźne.** Najwyższa pewność to {_percent(confidence)}, "
+            f"a próg {limit}. "
+            f"Model zna tylko {species_count} gatunków i poza nimi jego wynik "
+            "nie jest wiarygodny.\n\n"
+            f"Najbliższe, ale niepewne: {guesses}."
+        )
+    if threshold.source == "fallback":
+        note += "\n\nPróg jest tymczasowy: ten model nie ma jeszcze kalibracji."
+    return note
+
+
+def predict_for_ui(bundle: RunBundle, path: str | None, threshold: float | None = None):
     """Gradio callback: never raises — returns a readable message instead."""
     if not path:
         return {}, None, "Wgraj plik audio (wav, mp3, ogg, flac)."
     try:
-        top, starts, signal = predict_file(bundle, Path(path))
-    except (DataError, OSError) as exc:
+        limit = resolve_threshold(bundle, threshold)
+        prediction = analyse_file(bundle, Path(path))
+    except (AppError, OSError) as exc:
         return {}, None, f"**BŁĄD:** {exc}"
-    figure = render_spectrogram(bundle, signal, starts)
-    return {name: probability for name, probability in top}, figure, model_card(bundle)
+    top = prediction.top
+    figure = render_spectrogram(
+        bundle, prediction.signal, prediction.starts, prediction.timeline
+    )
+    accepted = limit.accepts(top[0][1])
+    label = dict(top) if accepted else UNKNOWN_LABEL
+    notes = (
+        decision_note(top, limit, len(bundle.config.species)),
+        timeline_note(bundle, prediction.timeline, accepted=accepted),
+        model_card(bundle),
+    )
+    return label, figure, "\n\n".join(notes)
 
 
-def build_app(bundles: dict[str, RunBundle]):
+def build_app(bundles: dict[str, RunBundle], *, threshold: float | None = None):
     """Build (but do not launch) the Gradio Blocks app for one or more models."""
     # Gradio pings analytics endpoints on launch; the demo must stay offline (FR-13).
     os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
@@ -141,13 +275,17 @@ def build_app(bundles: dict[str, RunBundle]):
     first = bundles[names[0]]
 
     def run(path: str | None, name: str):
-        return predict_for_ui(bundles.get(name, first), path)
+        bundle = bundles.get(name, first)
+        if not path:
+            return {}, None, model_card(bundle)
+        return predict_for_ui(bundle, path, threshold)
 
     with gr.Blocks(title="bird_recognizer") as app:
         gr.Markdown(
             "# bird_recognizer — demo\n"
-            "Nagraj ptaka mikrofonem albo wgraj plik; model zwraca top-3 gatunki "
-            "i spektrogram z oknami. Wybierz model, żeby porównać CNN z CRNN."
+            "Nagraj ptaka mikrofonem albo wgraj plik; model zwraca top-3 gatunki, "
+            "oś czasu i spektrogram z oknami albo odpowiada „nie wiem”, gdy nie jest pewny. "
+            "Wybierz model, żeby porównać CNN z CRNN."
         )
         model_choice = gr.Radio(choices=names, value=names[0], label="Model")
         audio = gr.Audio(
@@ -157,19 +295,23 @@ def build_app(bundles: dict[str, RunBundle]):
         )
         with gr.Row():
             label = gr.Label(num_top_classes=3, label="Top-3 gatunki")
-            plot = gr.Plot(label="Spektrogram")
+            plot = gr.Plot(label="Spektrogram i oś czasu")
         info = gr.Markdown(model_card(first))
-        audio.change(fn=run, inputs=[audio, model_choice], outputs=[label, plot, info])
-        model_choice.change(
-            fn=lambda name: model_card(bundles.get(name, first)),
-            inputs=model_choice,
-            outputs=info,
+        # One event for both inputs: a quick model switch never leaves a stale answer.
+        gr.on(
+            triggers=[audio.change, model_choice.change],
+            fn=run,
+            inputs=[audio, model_choice],
+            outputs=[label, plot, info],
+            trigger_mode="always_last",
         )
     return app
 
 
-def launch(bundles: dict[str, RunBundle], *, port: int = 7860) -> None:
-    app = build_app(bundles)
+def launch(
+    bundles: dict[str, RunBundle], *, port: int = 7860, threshold: float | None = None
+) -> None:
+    app = build_app(bundles, threshold=threshold)
     app.launch(server_port=port, show_error=True)
 
 
@@ -185,17 +327,23 @@ def _synthetic_wav(path: Path) -> Path:
     return path
 
 
-def smoke_check(bundle: RunBundle) -> int:
+def smoke_check(bundle: RunBundle, *, threshold: float | None = None) -> int:
     """Score a synthetic tone and print its top-3; proves the demo path works."""
+    limit = resolve_threshold(bundle, threshold)
     target = Path(bundle.config.paths.data_dir) / ".demo_smoke.wav"
     try:
         path = _synthetic_wav(target)
-        top, starts, _signal = predict_file(bundle, path)
+        prediction = analyse_file(bundle, path)
     finally:
         target.unlink(missing_ok=True)
     print(f"Demo smoke (run {bundle.run_id}, device={bundle.device}):")
-    print(f"  plik syntetyczny: 6 s ton 1000 Hz, okien: {len(starts)}")
-    for name, probability in top:
+    print(f"  plik syntetyczny: 6 s ton 1000 Hz, okien: {len(prediction.starts)}")
+    for name, probability in prediction.top:
         print(f"  {name}: {probability:.3f}")
+    top = prediction.top
+    answer = top[0][0] if limit.accepts(top[0][1]) else UNKNOWN_LABEL
+    print(f"  odpowiedź: {answer} (próg {limit.value:.2f}, źródło: {limit.source})")
+    names = species_names(bundle.config)
+    print(f"  oś czasu: {format_timeline(prediction.timeline, names)}")
     print("  UWAGA: to nie jest wynik badania — test okablowania demo.")
     return 0

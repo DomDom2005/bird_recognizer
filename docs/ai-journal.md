@@ -31,6 +31,7 @@
 | 2026-11-22 | 6/8 | **macierz domknięta**: `pretrained` scratch 0,644 / ImageNet 0,698; `eval --split test` na wszystkich 13 runach; `report` z 13 runów → `docs/experiments.md`; `error-analysis` na najlepszym runie (okno 10 s) | `report` exit 0, tabele zgodne z `index.csv`, `ruff` czysty, **259 testów**; najlepszy wynik całości: **CNN okno 10 s — test macro-F1 0,736** (top-3 0,902) | trafne; jeden seed, więc różnice ±0,01 bez rozstrzygnięcia (odstępstwa 54–56) |
 | 2026-11-22 | 8 | demo: dodany mikrofon (`sources=["microphone","upload"]`), wyłączona telemetria Gradio (`GRADIO_ANALYTICS_ENABLED=False`), żeby demo było offline zgodnie z FR-13; zaktualizowany opis UI | `ruff` czysty, testy demo 4/4; serwer startuje na `127.0.0.1:7860`, HTTP 200 | trafne; to domknięcie FR-A1 z `APP_SPEC` w istniejącym demo, nie nowy etap |
 | 2026-11-24 | 8/9 | **wbudowane modele demo w repo**: `artifacts/demo-model` (CNN 10 s, 1,6 MB) i `artifacts/demo-model-crnn` (CRNN-GRU 3 s, 4,9 MB), każdy z `config.yaml`, `metrics.json`, `README.md`; `demo` bez `--run` ładuje oba i daje wybór modelu w UI (radio); wyjątki w `.gitignore`; README: szybki start po klonie bez danych i treningu | `demo --smoke` bez `--run` i z `--run artifacts/demo-model-crnn` → exit 0; UI na 7860/7861 HTTP 200 z oboma etykietami; nowe testy artefaktów i obu ścieżek, testy demo 7/7; `ruff` czysty | trafne; świadome odstępstwo od „modele poza repo” (odstępstwo 57) |
+| 2026-12-24 | 9 | demo: oś czasu gatunków (`timeline.py`) z wyników tych samych okien, bez nowego treningu; zmiana modelu w UI przelicza wynik; oś X spektrogramu była podpisana „czas [s]”, a pokazywała numery ramek, teraz pokazuje sekundy | `ruff` czysty, testy zielone, demo sprawdzone w przeglądarce na sygnale syntetycznym | bez prawdziwych nagrań ptaków, więc trafność granic fragmentów nie jest zmierzona |
 
 ## Odstępstwa od SPEC
 
@@ -328,6 +329,19 @@ Wersja minimalna (etapy 1–8) domknięta; repo wypchnięte na GitHub (`main`).
   opcjonalna aplikacja A+B (`project info/APP_SPEC.md`).
 - **Jak wznowić:** `git log --oneline -5` → SPEC §15 (tabela 15.1, karta etapu 9 / APP-1)
   → ten dziennik (odstępstwa 48–52).
+
+## Odpowiedź „nie wiem” w demo (2026-12-24)
+
+- **Zrobione:** `rejection.py` (dobór progu na walidacji), komenda `calibrate`, `demo --threshold`,
+  odpowiedź „nie wiem” w UI, przeliczanie wyniku po zmianie modelu.
+- **Zmiany w APP_SPEC:** kalibracja na walidacji zamiast na teście; próg najniższy zamiast
+  najwyższego (najwyższy zawsze schodzi do minimalnego pokrycia); bez kalibracji próg 0,5, nie 0.
+- **Sprawdzone poza repo:** 50 dźwięków obcych (dwa identyczne; zwierzęta i ptaki spoza listy, próbki
+  z pakietu `tuxpaint-stamps-default`, głównie 1–7 s). Przy progu 0,5 „nie wiem” dostało 26/50 (CNN)
+  i 44/50 (CRNN), przy 0,7 odpowiednio 42/50 i 48/50. To kontrola działania, nie wynik badania:
+  progu do niej nie dobierano.
+- **Otwarte:** kalibracja na prawdziwych danych. W środowisku, w którym powstał kod, ich nie było,
+  więc nie wiadomo, ile poprawnych odpowiedzi odrzuca próg 0,5.
 
 ## Refleksja
 

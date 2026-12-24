@@ -14,6 +14,7 @@ właściciel projektu. Odhaczaj i dopisuj datę.
 | 7 | Odsłuch próbki pobranych nagrań (błędy etykiet, gatunki w tle) | `[ ]` | człowiek; `data/catalog.jsonl` ma `q`, `type`, `also`, `rmk` do przeglądu |
 | 8 | Wnioski w `docs/experiments.md` i „Refleksja” w dzienniku | `[ ]` | tabela gotowa (pełna macierz 13 runów; najlepszy okno 10 s, test macro-F1 0,736); wnioski i refleksję uzupełnia człowiek |
 | 9 | Decyzja o rozszerzeniach (D12, wieloetykietowość) | `[ ]` | po pierwszych pełnych wynikach |
+| 10 | Próg „nie wiem”: `python -m bird_recognizer.cli calibrate` i commit `artifacts/*/calibration.json` | `[ ]` | wymaga lokalnych danych (`data/`, `data/window10`); do tego czasu demo używa progu tymczasowego 0,5 |
 
 ## Uwagi środowiskowe
 
